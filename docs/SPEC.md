@@ -128,21 +128,21 @@ The plugin logs in as a restricted rpcd user whose ACL (`/usr/share/rpcd/acl.d/o
 }
 ```
 
-The ACL file carries a version (`"description": "... v1"`); setup replaces it when the package ships a newer one. Whether rpcd accepts the `hostapd.*` wildcard is checked in the first VM test; otherwise setup lists each `hostapd.<ifname>` object found on the AP.
+The ACL file carries a version (`"description": "... v1"`); setup always writes the shipped file, so a newer package replaces it on the next setup. rpcd matches ACL objects and methods with `fnmatch()` (rpcd `session.c`, `uh_foreach_matching_acl`), so `hostapd.*` covers every `hostapd.<ifname>` object.
 
 ## 5. Adding a device (setup)
 
 1. **Form**: name, host, port, root password (this field is not part of the model and is never saved).
 2. **Certificate**: `openwrt.py probe-cert <host> <port>` connects without verification and returns the SHA-256 fingerprint, subject and expiry. The dialog shows them and asks "Trust this certificate?".
-3. **Setup** (`openwrt.py setup <uuid>`), using a root session that exists only for these steps:
+3. **Setup** (`openwrt.py setup <uuid> <password-file> <cert_sha256>`), using a root session that exists only for these steps and is pinned to the fingerprint the user confirmed (no connection, and so no root password, goes to an unconfirmed certificate):
    1. `file write /usr/share/rpcd/acl.d/opnsense.json` with the shipped ACL.
-   2. Generate a random 32-character password; hash it on the router (`openssl passwd -6`); create or update the rpcd login section `opnsense` (`uci` on config `rpcd`: `username=opnsense`, `password=<hash>`, `read=opnsense`, `write=opnsense`), commit.
+   2. Generate a random 32-character password; hash it on the router (`openssl passwd -6 -stdin`); create or update the rpcd login section with `username=opnsense` (`uci` on config `rpcd`: `username=opnsense`, `password=<hash>`, lists `read=opnsense`, `write=opnsense`; rpcd ignores `read`/`write` unless they are lists), commit. Extra sections for the same username are deleted.
    3. Append `/usr/share/rpcd/acl.d/opnsense.json` to `/etc/sysupgrade.conf` if missing.
    4. Restart rpcd (`file exec /etc/init.d/rpcd reload`), destroy the root session.
    5. Log in as `opnsense` and call `system board` to prove it works.
-   6. Save `username`, `password`, `cert_sha256` in the device record.
+   6. Save `username`, `password`, `cert_sha256` in the device record. The backend prints them as JSON (`{"status": "ok", "username", "cert_sha256", "board": {hostname, model, release}, "password"}`) and the API controller stores them through the model, so config locking and history apply; the password never goes back to the browser.
 4. **Passing the root password**: the API controller writes it to a fresh file in `/var/run/openwrt/` (mode 0600) and passes only the file path to configd; the backend reads and deletes the file before connecting. The root password is never logged, stored in the model or put on a command line.
-5. **Trust new certificate**: probe again, show the new fingerprint, save on confirmation. Logged.
+5. **Trust new certificate**: probe again, show the new fingerprint, save on confirmation (`openwrt.py trust-cert <uuid> <cert_sha256>` checks that a fresh probe still shows it, without logging in). Logged.
 6. **Manual fallback**: `docs/manual-setup.md` gives a shell script for the AP doing steps 3.1–3.4 and printing the password to paste into OPNsense.
 7. **Deleting a device** removes only the device record. The page tells the user how to remove the `opnsense` login from the AP.
 

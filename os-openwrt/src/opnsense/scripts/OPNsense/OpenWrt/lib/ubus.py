@@ -303,9 +303,11 @@ class UbusClient:
             raise OpenWrtError(ACL_DENIED, "%s %s: permission denied on %s"
                                % (obj, method, self._where()))
         if status != UBUS_STATUS_OK:
-            raise OpenWrtError(UBUS_ERROR, "%s %s on %s: status %d (%s)"
+            err = OpenWrtError(UBUS_ERROR, "%s %s on %s: status %d (%s)"
                                % (obj, method, self._where(), status,
                                   UBUS_STATUS.get(status, "?")))
+            err.ubus_status = status  # e.g. 4 NOT_FOUND for a missing file
+            raise err
         return payload
 
 

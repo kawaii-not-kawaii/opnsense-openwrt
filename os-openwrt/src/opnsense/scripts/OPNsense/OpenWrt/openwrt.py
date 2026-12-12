@@ -10,6 +10,13 @@ Subcommands:
   board <uuid>             log in to the device and return "system board"
   check-updates <uuid|all> check firmware and packages, store updates.json
   update-status            print the stored update results
+  setup <uuid> <password-file> <cert_sha256>
+                           create the restricted login on the AP (SPEC 5);
+                           returns the generated credentials for the API
+                           controller to store; the file holds the root
+                           password and is deleted before connecting
+  trust-cert <uuid> <cert_sha256>
+                           succeed if a fresh probe shows this fingerprint
 """
 
 import argparse
@@ -21,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lib import VERSION  # noqa: E402
 from lib import config, ubus, updates  # noqa: E402
+from lib import changelog, setup  # noqa: E402  (issue #3: setup)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -33,7 +41,7 @@ class _Parser(argparse.ArgumentParser):
     def exit(self, status=0, message=None):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
-                           "{version,probe-cert,board,check-updates,update-status} ...")
+                           "{version,probe-cert,board,check-updates,update-status,setup,trust-cert} ...")
 
 
 def _device(uuid):
@@ -76,6 +84,53 @@ def cmd_update_status(_args):
 
 
 # -- end of update checks ---------------------------------------------------
+# -- setup and trust-cert (issue #3, SPEC section 5) -----------------
+
+def cmd_setup(args):
+    # Read and delete the root password file before anything else, so it
+    # is gone whatever fails next (an unknown device, a bad fingerprint).
+    rundir = config.ensure_rundir()
+    root_password = setup.read_secret_file(args.password_file, rundir)
+    device = config.load_device(args.uuid)
+    host = "host=%s:%s" % (device.host, device.port)
+    try:
+        result = setup.setup(device, root_password, args.cert_sha256, rundir)
+    except Exception as exc:
+        changelog.log(device.name, "setup", host, changelog.result_of(exc))
+        raise
+    changelog.log(device.name, "setup", "%s cert=%s user=%s"
+                  % (host, result["cert_sha256"], result["username"]), "ok")
+    return result
+
+
+def cmd_trust_cert(args):
+    device = config.load_device(args.uuid)
+    try:
+        result = setup.trust_cert(device, args.cert_sha256)
+    except Exception as exc:
+        changelog.log(device.name, "trust-cert", "host=%s:%s"
+                      % (device.host, device.port), changelog.result_of(exc))
+        raise
+    changelog.log(device.name, "trust-cert", "cert %s->%s"
+                  % (result["previous_sha256"] or "none",
+                     result["cert_sha256"]), "ok")
+    return result
+
+
+def _add_setup_parsers(sub):
+    p = sub.add_parser("setup", add_help=False)
+    p.add_argument("uuid")
+    p.add_argument("password_file")
+    p.add_argument("cert_sha256")
+    p.set_defaults(func=cmd_setup)
+
+    p = sub.add_parser("trust-cert", add_help=False)
+    p.add_argument("uuid")
+    p.add_argument("cert_sha256")
+    p.set_defaults(func=cmd_trust_cert)
+
+# -- end of setup and trust-cert ---------------------------------------
+
 
 def build_parser():
     parser = _Parser(prog="openwrt.py", add_help=False)
@@ -102,6 +157,7 @@ def build_parser():
     p = sub.add_parser("update-status", add_help=False)
     p.set_defaults(func=cmd_update_status)
     # end of update checks
+    _add_setup_parsers(sub)
     return parser
 
 
