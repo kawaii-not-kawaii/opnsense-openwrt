@@ -1,0 +1,9 @@
+<acl>
+    <page-services-openwrt>
+        <name>Services: OpenWrt</name>
+        <patterns>
+            <pattern>ui/openwrt/*</pattern>
+            <pattern>api/openwrt/*</pattern>
+        </patterns>
+    </page-services-openwrt>
+</acl>

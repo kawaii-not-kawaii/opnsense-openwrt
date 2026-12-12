@@ -1,0 +1,48 @@
+<model>
+    <mount>//OPNsense/openwrt</mount>
+    <version>1.0.0</version>
+    <description>OpenWrt access point management</description>
+    <items>
+        <general>
+            <update_check type="BooleanField">
+                <Default>1</Default>
+                <Required>Y</Required>
+            </update_check>
+        </general>
+        <devices>
+            <device type="ArrayField">
+                <enabled type="BooleanField">
+                    <Default>1</Default>
+                    <Required>Y</Required>
+                </enabled>
+                <name type="TextField">
+                    <Required>Y</Required>
+                    <Constraints>
+                        <check001>
+                            <ValidationMessage>A device with this name already exists.</ValidationMessage>
+                            <type>UniqueConstraint</type>
+                        </check001>
+                    </Constraints>
+                </name>
+                <host type="HostnameField">
+                    <Required>Y</Required>
+                    <IpAllowed>Y</IpAllowed>
+                    <HostWildcardAllowed>N</HostWildcardAllowed>
+                </host>
+                <port type="PortField">
+                    <Default>443</Default>
+                    <Required>Y</Required>
+                </port>
+                <username type="TextField">
+                    <Default>opnsense</Default>
+                </username>
+                <password type="UpdateOnlyTextField"/>
+                <cert_sha256 type="TextField">
+                    <Mask>/^[0-9a-fA-F]{64}$/</Mask>
+                    <ValidationMessage>A SHA-256 fingerprint must be 64 hexadecimal characters.</ValidationMessage>
+                </cert_sha256>
+                <description type="DescriptionField"/>
+            </device>
+        </devices>
+    </items>
+</model>

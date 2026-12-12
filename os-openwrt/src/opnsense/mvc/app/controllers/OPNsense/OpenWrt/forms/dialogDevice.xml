@@ -1,0 +1,31 @@
+<form>
+    <field>
+        <id>device.enabled</id>
+        <label>Enabled</label>
+        <type>checkbox</type>
+        <help>Include this access point in status pages and update checks.</help>
+    </field>
+    <field>
+        <id>device.name</id>
+        <label>Name</label>
+        <type>text</type>
+        <help>Name shown everywhere in the interface. Must be unique.</help>
+    </field>
+    <field>
+        <id>device.host</id>
+        <label>Host</label>
+        <type>text</type>
+        <help>IP address or hostname of the access point.</help>
+    </field>
+    <field>
+        <id>device.port</id>
+        <label>Port</label>
+        <type>text</type>
+        <help>HTTPS port of the access point (uhttpd), usually 443.</help>
+    </field>
+    <field>
+        <id>device.description</id>
+        <label>Description</label>
+        <type>text</type>
+    </field>
+</form>
