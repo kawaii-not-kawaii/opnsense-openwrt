@@ -144,12 +144,21 @@ def find_profile(profiles, board_name):
     return None, None
 
 
-def default_set(profiles, profile):
-    """default_packages + device_packages, minus "-pkg" removals."""
-    names = set()
+def parse_manifest(text):
+    """Package names and versions from a target manifest ("name - version")."""
+    packages = {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "-":
+            packages[parts[0]] = parts[2]
+    return packages
+
+
+def stock_set(manifest, profile):
+    """Names in the stock image: manifest + device_packages - "-pkg"."""
+    names = set(manifest)
     removed = set()
-    for entry in list(profiles.get("default_packages") or []) \
-            + list(profile.get("device_packages") or []):
+    for entry in profile.get("device_packages") or []:
         if not isinstance(entry, str) or not entry:
             continue
         if entry.startswith("-"):
@@ -159,21 +168,41 @@ def default_set(profiles, profile):
     return names - removed
 
 
-def extra_packages(installed, defaults):
-    """Installed (user-selected) packages that the image does not include."""
-    return sorted(set(installed) - set(defaults))
+def is_stock(name, stock):
+    """True if name is in the stock set, ignoring a library ABI suffix.
+
+    The manifest lists library packages with their ABI version appended
+    ("libubox20260213", "jansson4"); the apk world and the feeds' index.json
+    use the bare name ("libubox", "jansson").
+    """
+    if name in stock:
+        return True
+    pattern = re.compile(r"^%s\d+$" % re.escape(name))
+    return any(pattern.match(s) for s in stock)
 
 
-def image_kind(profiles, board_name, installed):
+def extra_packages(installed, stock):
+    """Installed packages that the stock image does not include."""
+    return sorted(n for n in installed if not is_stock(n, stock))
+
+
+def image_kind(profiles, manifest, board_name, installed):
     """Standard image or custom build.
 
     {"status": "standard"|"custom"|"unknown", "extra": [...], "profile": id}
     "unknown" when the profile is not in the target's profiles.json.
+
+    "rpc-sys packagelist {all: false}" returns the apk world, which on a
+    stock 25.12 image already holds every top-level package of the image
+    (busybox, kernel, kmod-*, luci-*, ...), not just what a user added. It
+    cannot be compared with profiles.json default_packages alone: the stock
+    set is the target manifest of the installed release plus the profile's
+    device_packages.
     """
     pid, profile = find_profile(profiles, board_name)
-    if profile is None:
-        return {"status": "unknown", "profile": None, "extra": []}
-    extra = extra_packages(installed, default_set(profiles, profile))
+    if profile is None or not manifest:
+        return {"status": "unknown", "profile": pid, "extra": []}
+    extra = extra_packages(installed, stock_set(manifest, profile))
     return {"status": "custom" if extra else "standard", "profile": pid,
             "extra": extra}
 
@@ -216,6 +245,11 @@ def package_updates(installed, feeds):
     out = []
     for name in sorted(installed):
         version = available.get(name)
+        if version is None:
+            # Feeds could list library names with their ABI suffix.
+            pattern = re.compile(r"^%s\d+$" % re.escape(name))
+            version = next((v for k, v in sorted(available.items())
+                            if pattern.match(k)), None)
         if isinstance(version, str) and version != installed[name]:
             out.append({"name": name, "installed": installed[name],
                         "available": version})
@@ -318,11 +352,15 @@ class Fetcher:
             except OSError:
                 pass
 
-    def get_json(self, url):
+    def get_text(self, url):
         body = self.cache_get(url)
         if body is None:
             body = self._download(url)
             self.cache_put(url, body)
+        return body
+
+    def get_json(self, url):
+        body = self.get_text(url)
         try:
             return json.loads(body)
         except ValueError:
@@ -386,11 +424,14 @@ def evaluate(board, installed, distfeeds, fetcher):
     if parse_version(version) is None or not target:
         out["image"] = {"status": "unknown", "profile": None, "extra": []}
     else:
-        url = "%s/releases/%s/targets/%s/profiles.json" % (
-            BASE_URL, version, target)
+        base = "%s/releases/%s/targets/%s" % (BASE_URL, version, target)
         try:
-            out["image"] = image_kind(fetcher.get_json(url), board_name,
-                                      installed)
+            out["image"] = image_kind(
+                fetcher.get_json(base + "/profiles.json"),
+                parse_manifest(fetcher.get_text(
+                    "%s/openwrt-%s-%s.manifest"
+                    % (base, version, target.replace("/", "-")))),
+                board_name, installed)
         except OpenWrtError as exc:
             out["image"] = dict(_err(exc), profile=None, extra=[])
 

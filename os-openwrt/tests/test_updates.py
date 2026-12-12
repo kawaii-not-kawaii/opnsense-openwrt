@@ -42,7 +42,11 @@ def fixture_text(name):
         return fh.read()
 
 
+MANIFEST_URL = updates.BASE_URL + "/releases/25.12.0/targets/mediatek/" \
+    "filogic/openwrt-25.12.0-mediatek-filogic.manifest"
+
 ALL_URLS = {VERSIONS_URL: "versions.json", PROFILES_URL: "profiles.json",
+            MANIFEST_URL: "target.manifest",
             BASE_FEED: "index_base.json", TARGET_FEED: "index_target.json"}
 
 
@@ -121,39 +125,62 @@ class ReleaseTests(unittest.TestCase):
                          "unknown")
 
 
+STOCK_WORLD = {
+    "apk-mbedtls": "3.0.5-r3", "base-files": "1718~981c978eff",
+    "busybox": "1.37.0-r1", "uci": "2025.1-r1", "kmod-mt7915e": "6.12.58-r1",
+    "luci": "26.1-r1", "luci-base": "26.1-r1", "uhttpd": "2025.2-r3",
+    "libgcc": "14.3.0-r5", "libubox": "2026.06.19~7dd12784-r1",
+    "jansson": "2.14.1-r1", "libjson-c": "0.18-r1",
+    "libmbedtls": "3.6.4-r1", "libustream-mbedtls": "2025.10.03~a5c4f9c1-r1",
+}
+
+
 class ImageTests(unittest.TestCase):
     profiles = fixture("profiles.json")
-    standard = {"base-files": "1", "busybox": "1", "uci": "1",
-                "apk-mbedtls": "1", "kmod-mt7915e": "1", "uhttpd": "1"}
+    manifest = updates.parse_manifest(fixture_text("target.manifest"))
+    board = "glinet,gl-mt6000"
 
-    def test_default_set_applies_removals(self):
-        pid, prof = updates.find_profile(self.profiles, "glinet,gl-mt6000")
-        self.assertEqual(updates.default_set(self.profiles, prof),
-                         set(self.standard))
+    def kind(self, installed, board=None):
+        return updates.image_kind(self.profiles, self.manifest,
+                                  board or self.board, installed)
 
-    def test_standard(self):
-        r = updates.image_kind(self.profiles, "glinet,gl-mt6000",
-                               self.standard)
+    def test_parse_manifest(self):
+        self.assertEqual(self.manifest["libubox20260213"],
+                         "2026.06.19~7dd12784-r1")
+        self.assertEqual(updates.parse_manifest("junk\n\n a - 1 \n"),
+                         {"a": "1"})
+
+    def test_stock_set_applies_device_packages(self):
+        _, prof = updates.find_profile(self.profiles, self.board)
+        stock = updates.stock_set(self.manifest, prof)
+        self.assertIn("uhttpd", stock)          # device_packages
+        self.assertNotIn("dropbear", stock)     # "-dropbear"
+        self.assertIn("libubox20260213", stock)
+
+    def test_stock_world_is_standard(self):
+        # The world of a stock image holds busybox, kmod-*, luci-* and
+        # libraries without their ABI suffix; none of that is "extra".
+        r = self.kind(STOCK_WORLD)
         self.assertEqual((r["status"], r["extra"], r["profile"]),
                          ("standard", [], "glinet_gl-mt6000"))
 
     def test_fewer_packages_is_still_standard(self):
-        r = updates.image_kind(self.profiles, "glinet,gl-mt6000",
-                               {"busybox": "1"})
-        self.assertEqual(r["status"], "standard")
+        self.assertEqual(self.kind({"busybox": "1"})["status"], "standard")
 
-    def test_custom_with_removed_package_counted(self):
-        # dropbear is removed by device_packages ("-dropbear")
-        installed = dict(self.standard, dropbear="1", luci="1")
-        r = updates.image_kind(self.profiles, "glinet,gl-mt6000", installed)
+    def test_custom_lists_exactly_the_additions(self):
+        r = self.kind(dict(STOCK_WORLD, tcpdump="4.99-r1",
+                           **{"luci-app-sqm": "1-r1"}))
         self.assertEqual((r["status"], r["extra"]),
-                         ("custom", ["dropbear", "luci"]))
+                         ("custom", ["luci-app-sqm", "tcpdump"]))
 
-    def test_default_removal_marker(self):
-        # "-unwanted" in default_packages must not make "unwanted" a default
-        r = updates.image_kind(self.profiles, "glinet,gl-mt6000",
-                               dict(self.standard, unwanted="1"))
-        self.assertEqual(r["extra"], ["unwanted"])
+    def test_removed_package_counts_as_extra(self):
+        r = self.kind(dict(STOCK_WORLD, dropbear="1"))
+        self.assertEqual(r["extra"], ["dropbear"])
+
+    def test_abi_suffix_needs_digits_only(self):
+        self.assertTrue(updates.is_stock("jansson", {"jansson4"}))
+        self.assertFalse(updates.is_stock("jans", {"jansson4"}))
+        self.assertFalse(updates.is_stock("libubox", {"libubox-lua"}))
 
     def test_profile_by_supported_devices_and_id_fallback(self):
         self.assertEqual(updates.find_profile(
@@ -162,11 +189,13 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(updates.find_profile(
             self.profiles, "vendor,by-id-only")[0], "vendor_by-id-only")
 
-    def test_unknown_board(self):
-        r = updates.image_kind(self.profiles, "nobody,nothing", {"a": "1"})
+    def test_unknown_board_or_manifest(self):
+        r = self.kind({"a": "1"}, "nobody,nothing")
         self.assertEqual((r["status"], r["extra"]), ("unknown", []))
-        self.assertEqual(updates.image_kind({}, "x,y", {})["status"],
-                         "unknown")
+        self.assertEqual(updates.image_kind({}, self.manifest, "x,y",
+                                            {})["status"], "unknown")
+        self.assertEqual(updates.image_kind(self.profiles, {}, self.board,
+                                            {})["status"], "unknown")
 
 
 class PackageTests(unittest.TestCase):
@@ -192,6 +221,13 @@ class PackageTests(unittest.TestCase):
              "available": "1-r2"},
             {"name": "uhttpd", "installed": "2025.2-r2",
              "available": "2025.2-r3"}])
+
+    def test_suffixed_feed_names(self):
+        feeds = [{"packages": {"libubox20260213": "2-r1", "jansson": "3-r1"}}]
+        self.assertEqual(
+            updates.package_updates({"libubox": "1-r1", "jansson": "3-r1"},
+                                    feeds),
+            [{"name": "libubox", "installed": "1-r1", "available": "2-r1"}])
 
     def test_no_feeds_no_updates(self):
         self.assertEqual(updates.package_updates({"a": "1"}, []), [])
@@ -292,9 +328,9 @@ class DeviceFlowTests(unittest.TestCase):
         self.run = os.path.join(self.dir, "run")
         os.makedirs(self.run)
         self.path = os.path.join(self.dir, "db", "updates.json")
-        self.ap.packages = {"base-files": "1-r1", "busybox": "1.37.0-r1",
-                            "uhttpd": "2025.2-r3", "dropbear": "2025.89-r1",
-                            "luci": "26.1-r1"}
+        self.ap.packages = dict(STOCK_WORLD, **{
+            "base-files": "1-r1", "dropbear": "2025.89-r1",
+            "tcpdump": "4.99-r1"})
         self.http = FakeHttp()
         self.fetcher = updates.Fetcher(os.path.join(self.run, "http-cache"),
                                        self.http)
@@ -320,7 +356,7 @@ class DeviceFlowTests(unittest.TestCase):
         self.assertEqual(entry["release"]["status"], "update")
         self.assertEqual(entry["release"]["latest"], "25.12.6")
         self.assertEqual(entry["image"]["status"], "custom")
-        self.assertEqual(entry["image"]["extra"], ["dropbear", "luci"])
+        self.assertEqual(entry["image"]["extra"], ["dropbear", "tcpdump"])
         self.assertEqual(entry["packages"]["updates"], [
             {"name": "base-files", "installed": "1-r1",
              "available": "1-r2"}])
@@ -383,7 +419,7 @@ class DeviceFlowTests(unittest.TestCase):
         self.assertNotIn(PROFILES_URL, self.http.calls)
 
     def test_standard_image(self):
-        self.ap.packages = {"busybox": "1.37.0-r1", "uhttpd": "2025.2-r3"}
+        self.ap.packages = dict(STOCK_WORLD)
         entry = self.check([self.device()])["devices"][DEVICE_UUID]
         self.assertEqual(entry["image"]["status"], "standard")
 
