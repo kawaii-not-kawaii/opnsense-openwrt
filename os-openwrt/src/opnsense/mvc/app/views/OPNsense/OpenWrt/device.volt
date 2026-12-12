@@ -146,7 +146,11 @@ POSSIBILITY OF SUCH DAMAGE.
             <span id="sys_cert_state"></span>
 
             <h3>{{ lang._('Updates') }}</h3>
-            <div id="sys_updates"><p class="text-muted">{{ lang._('Update status will appear here.') }}</p></div>
+            <button class="btn btn-default" id="sys_updates_check" type="button">
+                <i class="fa fa-refresh"></i> {{ lang._('Check now') }}
+            </button>
+            <span id="sys_updates_state"></span>
+            <div id="sys_updates" style="margin-top: 1em;"><p class="text-muted">{{ lang._('Update status will appear here.') }}</p></div>
         </div>
     </div>
     {# -- end of system -- #}
@@ -760,9 +764,133 @@ $(document).ready(function () {
             .fail(function () { sysState($state, 'text-danger', sysT.failed); })
             .always(function () { $btn.prop('disabled', false); });
     });
+
+    // updates section (issue #14): cached results, "Check now" runs the check for this device
+    var upT = {
+        notChecked: {{ lang._('Not checked yet. Use "Check now".')|json_encode }},
+        checking: {{ lang._('Checking… this can take up to a minute')|json_encode }},
+        failed: {{ lang._('Check failed')|json_encode }},
+        installed: {{ lang._('Installed version')|json_encode }},
+        latest: {{ lang._('Latest in this series')|json_encode }},
+        latestStable: {{ lang._('Latest stable release')|json_encode }},
+        status: {{ lang._('Status')|json_encode }},
+        image: {{ lang._('Image')|json_encode }},
+        lastCheck: {{ lang._('Last check')|json_encode }},
+        upToDate: {{ lang._('Up to date')|json_encode }},
+        updateAvail: {{ lang._('Update available')|json_encode }},
+        newSeries: {{ lang._('A new release series is available')|json_encode }},
+        unknown: {{ lang._('Not checked (snapshot or unknown version)')|json_encode }},
+        standard: {{ lang._('Standard image')|json_encode }},
+        custom: {{ lang._('Custom build')|json_encode }},
+        extra: {{ lang._('extra packages')|json_encode }},
+        imageUnknown: {{ lang._('Not checked (no profile for this device)')|json_encode }},
+        pkgUpdates: {{ lang._('Package updates')|json_encode }},
+        noPkgUpdates: {{ lang._('All packages are up to date.')|json_encode }},
+        package: {{ lang._('Package')|json_encode }},
+        available: {{ lang._('Available')|json_encode }},
+        feedsFailed: {{ lang._('Feeds not reachable')|json_encode }}
+    };
+    function upSectionError(sec) {
+        return $('<span class="text-danger">').text(upT.failed + (sec.message ? ': ' + sec.message : ''));
+    }
+    function upRow($dl, label, $value) {
+        $dl.append($('<dt>').text(label));
+        $dl.append($('<dd>').append($value));
+    }
+    function upRender(entry) {
+        var $box = $('#sys_updates').empty();
+        if (!entry) {
+            $box.append($('<p class="text-muted">').text(upT.notChecked));
+            return;
+        }
+        if (entry.error) {
+            $box.append($('<p class="text-danger">').text(upT.failed + ': ' + sysErrorText(entry.error)));
+            if (entry.checked) { $box.append($('<p class="text-muted">').text(upT.lastCheck + ': ' + entry.checked)); }
+            return;
+        }
+        var rel = entry.release || {}, img = entry.image || {}, pk = entry.packages || {};
+        var $dl = $('<dl class="dl-horizontal">');
+        upRow($dl, upT.installed, $('<span>').text(val(rel.installed || (entry.board || {}).version)));
+        if (rel.status === 'error') {
+            upRow($dl, upT.status, upSectionError(rel));
+        } else {
+            upRow($dl, upT.latest, $('<span>').text(val(rel.latest)));
+            upRow($dl, upT.latestStable, $('<span>').text(val(rel.latest_stable)));
+            var st = {update: [upT.updateAvail, 'text-warning'], 'new-series': [upT.newSeries, 'text-info'],
+                      current: [upT.upToDate, 'text-success']}[rel.status] || [upT.unknown, 'text-muted'];
+            upRow($dl, upT.status, $('<span>').addClass(st[1]).text(st[0]));
+        }
+        var $img;
+        if (img.status === 'error') {
+            $img = upSectionError(img);
+        } else if (img.status === 'standard') {
+            $img = $('<span>').text(upT.standard);
+        } else if (img.status === 'custom') {
+            var extra = img.extra || [];
+            $img = $('<div>').append($('<span>').text(upT.custom + ' (' + extra.length + ' ' + upT.extra + ')'));
+            var $list = $('<details>').append($('<summary>').text(upT.extra));
+            var $ul = $('<ul style="column-width: 14em;">');
+            $.each(extra, function (i, n) { $ul.append($('<li>').append($('<code>').text(n))); });
+            $img.append($list.append($ul));
+        } else {
+            $img = $('<span class="text-muted">').text(upT.imageUnknown);
+        }
+        upRow($dl, upT.image, $img);
+        upRow($dl, upT.lastCheck, $('<span>').text(val(entry.checked)));
+        $box.append($dl);
+
+        $box.append($('<h4>').text(upT.pkgUpdates));
+        if (pk.status === 'error') {
+            $box.append($('<p>').append(upSectionError(pk)));
+            return;
+        }
+        var list = pk.updates || [];
+        if (!list.length) {
+            $box.append($('<p class="text-muted">').text(upT.noPkgUpdates));
+        } else {
+            var $tb = $('<tbody>');
+            $.each(list, function (i, u) {
+                $tb.append($('<tr>').append($('<td>').text(val(u.name)), $('<td>').text(val(u.installed)),
+                                            $('<td>').text(val(u.available))));
+            });
+            $box.append($('<table class="table table-condensed table-striped">').append(
+                $('<thead>').append($('<tr>').append($('<th>').text(upT.package), $('<th>').text(upT.installed),
+                                                     $('<th>').text(upT.available))), $tb));
+        }
+        if ((pk.feeds_failed || []).length) {
+            $box.append($('<p class="text-warning">').text(upT.feedsFailed + ': ' + pk.feeds_failed.join(', ')));
+        }
+    }
+    function upLoad() {
+        $.ajax({url: '/api/openwrt/updates/status', dataType: 'json'})
+            .done(function (d) {
+                if (d && d.devices) { upRender(d.devices[uuid]); }
+                else if (d && d.error) { $('#sys_updates').empty().append($('<p class="text-danger">').text(sysErrorText(d))); }
+            })
+            .fail(function () { $('#sys_updates').empty().append($('<p class="text-danger">').text(sysT.failed)); });
+    }
+    $('#sys_updates_check').click(function () {
+        var $btn = $(this), $state = $('#sys_updates_state');
+        $btn.prop('disabled', true).find('.fa').addClass('fa-spin');
+        $state.empty().append($('<span class="text-muted">').append($('<i class="fa fa-spinner fa-spin"></i>'), ' ' + upT.checking));
+        $.ajax({url: '/api/openwrt/updates/check/' + encodeURIComponent(uuid), type: 'POST', data: {},
+                dataType: 'json', timeout: 120000})
+            .done(function (d) {
+                if (d && d.devices) {
+                    $state.empty();
+                    upRender(d.devices[uuid]);
+                } else {
+                    sysState($state, 'text-danger', sysErrorText(d));
+                }
+            })
+            .fail(function () { sysState($state, 'text-danger', sysT.failed); })
+            .always(function () { $btn.prop('disabled', false).find('.fa').removeClass('fa-spin'); });
+    });
+    // -- end of updates section --
     $('#maintabs a[href="#tab_system"]').on('shown.bs.tab', function () {
         sysLoadHostname();
         sysLoadRecord();
+        upLoad();
     });
     // -- end of system tab --
 });

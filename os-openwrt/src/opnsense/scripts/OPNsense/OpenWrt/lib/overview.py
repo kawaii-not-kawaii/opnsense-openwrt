@@ -67,11 +67,15 @@ def update_summary(entry):
     return {
         "release": release.get("status"),
         "latest": release.get("latest"),
+        "latest_stable": release.get("latest_stable"),
         "image": image.get("status"),
+        "extra": len(image["extra"]) if isinstance(image.get("extra"), list)
+        and image.get("status") == "custom" else None,
         "packages": len(pkg_updates) if isinstance(pkg_updates, list)
         and packages.get("status") == "ok" else None,
         "checked": entry.get("checked"),
         "error": error.get("error") if isinstance(error, dict) else None,
+        "message": error.get("message") if isinstance(error, dict) else None,
     }
 
 
