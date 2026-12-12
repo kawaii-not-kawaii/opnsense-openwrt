@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+os-openwrt/.pkgbuild/
+os-openwrt/dist/
