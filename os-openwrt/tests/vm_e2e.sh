@@ -142,13 +142,22 @@ check "setup with a wrong host key is refused" "$T/wrong.json" \
     || fail "refused setup deleted the root password file"
 
 # 5. setup over SSH, watching the process list for the root password
+# The backend runs ssh through a wrapper that waits 1.5 s before exec'ing the
+# real ssh with the same argv and environment, so the sampler (a tight loop)
+# always sees the ssh process, however fast the run is.
+cat > "$T/slow-ssh" <<'WRAP'
+#!/bin/sh
+sleep 1.5
+exec /usr/local/bin/ssh "$@"
+WRAP
+chmod 0755 "$T/slow-ssh"
 rootpw
-$PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" "$HOSTKEY" "$SSH_PORT" > "$T/setup.json" &
+OPENWRT_SSH="[\"$T/slow-ssh\"]" $PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" "$HOSTKEY" "$SSH_PORT" > "$T/setup.json" &
 SETUP_PID=$!
 : > "$T/ps.txt"
 while kill -0 "$SETUP_PID" 2>/dev/null; do
     ps -axwwe >> "$T/ps.txt" 2>/dev/null
-    sleep 0.2
+    sleep 0.05
 done
 wait "$SETUP_PID"
 check "setup" "$T/setup.json" \
