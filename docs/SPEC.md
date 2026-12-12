@@ -93,6 +93,7 @@ The backend always prints JSON. Failures are `{"error": CODE, "message": text}` 
 | `ROLLED_BACK` | change undone by the rollback timer (§6) | "Change rolled back: AP stopped answering" |
 | `INVALID` | value failed validation | field-level message |
 | `UBUS_ERROR` | any other ubus status code | message with object, method and code |
+| `BUSY` | another change to the same AP is running (lock file, §6), or a change from another session waits for confirmation on the AP | "Another change is in progress" |
 
 ### 4.4 Permissions on the AP
 
@@ -118,7 +119,7 @@ The plugin logs in as a restricted rpcd user whose ACL (`/usr/share/rpcd/acl.d/o
     },
     "write": {
       "ubus": {
-        "uci": ["set", "revert", "apply", "confirm", "rollback"],
+        "uci": ["set", "delete", "revert", "apply", "confirm", "rollback"],
         "network.wireless": ["up", "down"],
         "system": ["reboot"]
       },
@@ -150,14 +151,20 @@ The ACL file carries a version (`"description": "... v1"`); setup always writes 
 
 Every write follows this sequence (`lib/apply.py`):
 
-1. Fresh session. `uci revert` for the configs touched (drops stale staged changes of this session).
-2. `uci set` for each changed option (staged in the session, nothing applied yet). Only options whose value differs from the AP's current value are sent.
-3. `uci apply {rollback: true, timeout: 60}`.
-4. Poll `system board` every 2 s, up to 45 s, on the same session. The first success → `uci confirm`. Wi-Fi reloads do not drop the wired path, so the AP normally answers within a few seconds.
-5. No answer by 45 s → stop; rpcd rolls back by itself at 60 s. Wait until 75 s, check that the AP answers again and that the options have their old values, return `ROLLED_BACK`.
-6. Log one line per changed option (§10), then one result line.
+1. Fresh session (never the cached one, and no silent re-login: staged changes and the pending apply belong to the session). `uci revert` for the configs touched (drops stale staged changes of this session).
+2. `uci get` the sections (`@type[n]` names are resolved to the real section name), then `uci set` for each changed option and `uci delete` for options set to null (staged in the session, nothing applied yet). Only options whose value differs from the AP's current value are sent; if none differs, nothing is sent and the result is `{"status": "unchanged"}`.
+3. `uci apply {rollback: true, timeout: 60}`: rpcd commits the session's changes, reloads the services and arms its rollback timer.
+4. Poll `system board` every 2 s, up to 45 s, on the same session. The first success → `uci confirm`. Wi-Fi reloads do not drop the wired path, so the AP normally answers within a few seconds. A confirm answered with "no data" means the timer already fired: go to step 5's check.
+5. No answer by 45 s → stop; rpcd rolls back by itself at 60 s. Wait until 75 s, then read the options with a new session (rpcd puts the changes back into the applying session's staging): old values → `ROLLED_BACK`; new values or a mix → `UBUS_ERROR` "check the AP"; no answer → `UNREACHABLE` "state unknown". The restored staging of the applying session is reverted.
+6. Log one line per changed option (§10), then one result line `<n> option(s)`.
 
-Only one change per AP at a time: a lock file `/var/run/openwrt/<uuid>.lock`; a second request gets "another change is in progress".
+Result: `{"status": "confirmed" | "unchanged", "changed": [{config, section, option, old, new}]}`; values of secret options (`key`, `key1`..`key4`, `*_password`, `*_secret`, `*_psk`, ...) are `"********"`.
+
+Only one change per AP at a time: a lock file `/var/run/openwrt/<uuid>.lock` (`flock`, non-blocking); a second request gets `BUSY` "another change is in progress". rpcd itself allows one pending apply: while another session's apply waits for confirmation, rpcd refuses `uci revert` and `uci apply` with "permission denied", which the backend reports as `BUSY` too (a `uci confirm` from its own session answers "no data" when nothing is pending, which tells this apart from a missing ACL).
+
+rpcd behaviour this relies on (openwrt/rpcd `uci.c`): per-session delta directories (`rpc_uci_set_savedir`), `rpc_uci_apply` (snapshot, commit, reload, timer; `NO_DATA` with nothing staged, `PERMISSION_DENIED` while an apply is pending), `rpc_uci_confirm` (`NO_DATA` when nothing is pending), `rpc_uci_do_rollback` (restores the snapshot and the session's deltas), `rpc_uci_revert_commit` (refused while an apply is pending).
+
+Backend command (configd action `apply`): `openwrt.py apply <uuid> <changes-file>`, the file a JSON list of `[config, section, option, value]` (value a string, a list for list options, or null to delete), directly in `/var/run/openwrt/`; it is read and deleted before connecting, since it can hold a Wi-Fi key.
 
 ## 7. Settings
 
@@ -280,7 +287,7 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 ## 14. Testing
 
 1. **Unit tests** (`python3 -m unittest`, stdlib only) against `tests/fake_ap.py`, an HTTPS server that imitates rpcd: session login and expiry, ACL denials, `uci` staging, apply/confirm/rollback timing, `iwinfo` and `hostapd` data, a switched certificate, an unreachable host. Required cases: pinning failure, expired session re-login, rollback path, password never in logs, only changed options sent.
-2. **VM end-to-end**: `tests/vm_e2e.sh` against an OpenWrt x86-64 VM (same release as the APs): setup, read-only calls, a change to `system.hostname` with confirm, a change that is forced to roll back (firewall rule dropping the router during apply), update check. No Wi-Fi hardware: radio settings are checked through `uci` only.
+2. **VM end-to-end**: `tests/vm_e2e.sh` against an OpenWrt x86-64 VM (same release as the APs): setup, read-only calls, a change to `system.hostname` with confirm, a change that is forced to roll back (firewall rule dropping the router during apply; `tests/vm_e2e_apply.sh` with `tests/vm_block.sh`), update check. No Wi-Fi hardware: radio settings are checked through `uci` only.
 3. **Real AP**: read-only first (overview, clients), then one transmit power change with confirm; the AP's own LuCI must show the same values.
 
 ## 15. Not in version 1

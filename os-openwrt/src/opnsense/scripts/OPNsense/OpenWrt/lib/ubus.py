@@ -300,8 +300,12 @@ class UbusClient:
                                % (obj, method, self._where(), msg, code))
         status, payload = self._result(data, obj, method)
         if status == UBUS_STATUS_PERMISSION_DENIED:
-            raise OpenWrtError(ACL_DENIED, "%s %s: permission denied on %s"
+            err = OpenWrtError(ACL_DENIED, "%s %s: permission denied on %s"
                                % (obj, method, self._where()))
+            # rpcd also answers 6 for uci revert/commit/apply while another
+            # session's apply waits for confirmation (lib/apply.py).
+            err.ubus_status = status
+            raise err
         if status != UBUS_STATUS_OK:
             err = OpenWrtError(UBUS_ERROR, "%s %s on %s: status %d (%s)"
                                % (obj, method, self._where(), status,

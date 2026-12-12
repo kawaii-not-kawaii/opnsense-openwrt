@@ -832,3 +832,335 @@ FakeAP._network_wireless_status = _wireless_any
 FakeAP._hostapd_phy0_ap0_get_clients = _clients_any("phy0-ap0")
 FakeAP._hostapd_phy1_ap0_get_clients = _clients_any("phy1-ap0")
 # -- end of integration --
+
+
+# -- apply (issue #8) --
+# uci staging and apply/confirm/rollback as rpcd uci.c does them, for every
+# config except "rpcd" (which keeps the setup handlers above):
+# - staged changes belong to the session (rpc_uci_set_savedir); uci get on
+#   a session shows its staged values; destroying a session drops them;
+# - apply {rollback: true, timeout} commits the session's changes and arms
+#   a real threading.Timer; rollback restores the snapshot and, if the
+#   session still exists, its staged changes (rpc_uci_do_rollback);
+# - apply: NO_DATA (5) with nothing staged, PERMISSION_DENIED (6) while a
+#   rollback-apply is pending; without rollback it commits, no timer;
+# - confirm/rollback: NO_DATA when nothing is pending, PERMISSION_DENIED
+#   for another session; revert/commit: PERMISSION_DENIED while pending.
+# Test switches on a FakeAP instance:
+#   ap.timeout_scale     multiplies the apply timeout (default 1.0), so tests
+#                        can pass timeout=60 and wait for 60 * scale seconds
+#   ap.blackout_after_apply = N  after the next rollback-apply the AP drops
+#                        every connection for N seconds (a change that cut
+#                        the path to the AP)
+#   ap.calls(obj, method)  list of args of the calls the AP received
+# Committed values start as a copy of UCI, taken at the first write.
+
+APPLY_ACL = copy.deepcopy(OPNSENSE_ACL)
+APPLY_ACL["ubus"]["uci"] = ["get", "changes", "set", "delete", "revert",
+                            "apply", "confirm", "rollback"]
+
+_orig_uci = {m: getattr(FakeAP, "_uci_" + m)
+             for m in ("get", "set", "delete", "commit")}
+
+
+def _ap_init(self):
+    if not hasattr(self, "uci_committed"):
+        self.uci_committed = None   # None: read the module UCI
+        self.uci_staged = {}        # token -> {config: values}
+        self.apply_pending = None   # {"sid", "snapshot", "deltas", "timer"}
+        self.applies = []           # (token, rollback) of applies that ran
+        self.rollbacks = 0          # rollbacks done (timer or call)
+        self.confirms = 0
+        self.timeout_scale = getattr(self, "timeout_scale", 1.0)
+        self.blackout_after_apply = getattr(self, "blackout_after_apply", 0)
+        self.blackout_until = 0.0
+
+
+def _committed(self, config):
+    """Committed values of config (copy-on-write from UCI); call locked."""
+    if self.uci_committed is None:
+        self.uci_committed = copy.deepcopy(UCI)
+    return self.uci_committed.get(config)
+
+
+def _view(self, token, config):
+    staged = self.uci_staged.get(token, {})
+    if config in staged:
+        return staged[config]
+    if self.uci_committed is None:
+        return UCI.get(config)
+    return self.uci_committed.get(config)
+
+
+def _stage_conf(self, token, config):
+    staged = self.uci_staged.setdefault(token, {})
+    if config not in staged:
+        base = _committed(self, config)
+        if base is None:
+            return None
+        staged[config] = copy.deepcopy(base)
+    return staged[config]
+
+
+def _a_uci_get(self, token, args):
+    _ap_init(self)
+    config = args.get("config")
+    if config == "rpcd" or not config:
+        return _orig_uci["get"](self, token, args)
+    if self._uci_write_denied(token, config):   # same check as read
+        return 6, None
+    with self.lock:
+        values = _view(self, token, config)
+        if values is None:
+            return 4, None
+        values = json.loads(json.dumps(values))
+    section = args.get("section")
+    if section is None:
+        return 0, {"values": values}
+    if section.startswith("@"):        # @type[index]
+        typ, _, idx = section[1:].partition("[")
+        found = [s for s in sorted(values.values(),
+                                   key=lambda s: s.get(".index", 0))
+                 if s.get(".type") == typ]
+        try:
+            section = found[int(idx.rstrip("]"))][".name"]
+        except (IndexError, ValueError):
+            return 4, None
+    if section not in values:
+        return 4, None
+    option = args.get("option")
+    if option is None:
+        return 0, {"values": values[section]}
+    if option not in values[section]:
+        return 4, None
+    return 0, {"value": values[section][option]}
+
+
+def _a_uci_set(self, token, args):
+    _ap_init(self)
+    config = args.get("config")
+    if config == "rpcd":
+        return _orig_uci["set"](self, token, args)
+    if not config or not args.get("section") or \
+            not isinstance(args.get("values"), dict):
+        return 2, None
+    if self._uci_write_denied(token, config):
+        return 6, None
+    with self.lock:
+        conf = _stage_conf(self, token, config)
+        if conf is None:
+            return 4, None
+        sec = conf.get(args["section"])
+        if sec is None:
+            return 4, None
+        for key, value in args["values"].items():
+            if value == "" or value == []:
+                return 2, None      # rpc_uci_format_blob refuses empties
+        self._apply_values(sec, args["values"])
+    return 0, None
+
+
+def _a_uci_delete(self, token, args):
+    _ap_init(self)
+    config = args.get("config")
+    if config == "rpcd":
+        return _orig_uci["delete"](self, token, args)
+    if not config or not args.get("section"):
+        return 2, None
+    if self._uci_write_denied(token, config):
+        return 6, None
+    with self.lock:
+        conf = _stage_conf(self, token, config)
+        if conf is None or args["section"] not in conf:
+            return 4, None
+        options = args.get("options")
+        if options is None and args.get("option"):
+            options = [args["option"]]
+        if options is None:
+            del conf[args["section"]]
+            return 0, None
+        sec = conf[args["section"]]
+        found = [o for o in options if o in sec]
+        if not found:
+            return 4, None
+        for option in found:
+            del sec[option]
+    return 0, None
+
+
+def _a_uci_revert(self, token, args):
+    _ap_init(self)
+    if not args.get("config"):
+        return 2, None
+    with self.lock:
+        if self.apply_pending is not None:
+            return 6, None
+    if self._uci_write_denied(token, args["config"]):
+        return 6, None
+    with self.lock:
+        if args["config"] == "rpcd":
+            self.staged.pop(token, None)
+        else:
+            self.uci_staged.get(token, {}).pop(args["config"], None)
+    return 0, None
+
+
+def _a_uci_commit(self, token, args):
+    _ap_init(self)
+    with self.lock:
+        if self.apply_pending is not None:
+            return 6, None
+    if args.get("config") == "rpcd" or not args.get("config"):
+        return _orig_uci["commit"](self, token, args)
+    if self._uci_write_denied(token, args["config"]):
+        return 6, None
+    with self.lock:
+        staged = self.uci_staged.get(token, {}).pop(args["config"], None)
+        if staged is not None:
+            _committed(self, args["config"])
+            self.uci_committed[args["config"]] = staged
+    return 0, None
+
+
+def _a_uci_apply(self, token, args):
+    _ap_init(self)
+    rollback = bool(args.get("rollback"))
+    timeout = int(args.get("timeout", 60))
+    acl = self._acl(token)
+    with self.lock:
+        if self.apply_pending is not None:
+            return (6, None) if rollback else (0, None)
+        staged = self.uci_staged.get(token, {})
+        if not staged:
+            return 5, None
+        if acl != "*" and any(c not in acl.get("uci", []) for c in staged):
+            return 6, None
+        self.uci_staged.pop(token, None)
+        _committed(self, next(iter(staged)))
+        snapshot = {c: copy.deepcopy(self.uci_committed.get(c))
+                    for c in staged}
+        deltas = copy.deepcopy(staged)
+        for config, values in staged.items():
+            self.uci_committed[config] = values
+        self.applies.append((token, rollback))
+        if rollback:
+            timer = threading.Timer(timeout * self.timeout_scale,
+                                    self._apply_timeout)
+            timer.daemon = True
+            self.apply_pending = {"sid": token, "snapshot": snapshot,
+                                  "deltas": deltas, "timer": timer}
+            timer.start()
+            if self.blackout_after_apply:
+                self.blackout_until = time.monotonic() + \
+                    self.blackout_after_apply
+    return 0, None
+
+
+def _do_rollback(self):
+    """Locked: restore the snapshot (rpc_uci_do_rollback)."""
+    pending = self.apply_pending
+    if pending is None:
+        return
+    for config, values in pending["snapshot"].items():
+        self.uci_committed[config] = values
+    if pending["sid"] in self.sessions:
+        self.uci_staged.setdefault(pending["sid"], {}).update(
+            pending["deltas"])
+    pending["timer"].cancel()
+    self.apply_pending = None
+    self.rollbacks += 1
+
+
+def _apply_timeout(self):
+    with self.lock:
+        _do_rollback(self)
+
+
+def _a_uci_confirm(self, token, _args):
+    _ap_init(self)
+    with self.lock:
+        if self.apply_pending is None:
+            return 5, None
+        if self.apply_pending["sid"] != token:
+            return 6, None
+        self.apply_pending["timer"].cancel()
+        self.apply_pending = None
+        self.confirms += 1
+    return 0, None
+
+
+def _a_uci_rollback(self, token, _args):
+    _ap_init(self)
+    with self.lock:
+        if self.apply_pending is None:
+            return 5, None
+        if self.apply_pending["sid"] != token:
+            return 6, None
+        _do_rollback(self)
+    return 0, None
+
+
+def _a_session_destroy(self, token, _args):
+    _ap_init(self)
+    with self.lock:
+        self.sessions.pop(token, None)
+        self.uci_staged.pop(token, None)    # rpc_uci_purge_savedir_cb
+        self.staged.pop(token, None)
+    return 0, None
+
+
+def _a_calls(self, obj, method):
+    with self.lock:
+        raw = list(self.requests)
+    out = []
+    for body in raw:
+        try:
+            params = json.loads(body.decode("utf-8"))["params"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if params[1] == obj and params[2] == method:
+            out.append(params[3])
+    return out
+
+
+def _a_committed_value(self, config, section, option):
+    with self.lock:
+        values = _view(self, None, config) or {}
+        return copy.deepcopy(values.get(section, {}).get(option))
+
+
+def _a_stop(self):
+    with self.lock:
+        pending = getattr(self, "apply_pending", None)
+        if pending is not None:
+            pending["timer"].cancel()
+    _orig_stop(self)
+
+
+_orig_do_post = _Handler.do_POST
+
+
+def _a_do_post(self):
+    ap = self.server.ap
+    if time.monotonic() < getattr(ap, "blackout_until", 0.0):
+        self.close_connection = True    # drop it unanswered
+        return
+    _orig_do_post(self)
+
+
+_orig_stop = FakeAP.stop
+FakeAP._uci_get = _a_uci_get
+FakeAP._uci_set = _a_uci_set
+FakeAP._uci_delete = _a_uci_delete
+FakeAP._uci_revert = _a_uci_revert
+FakeAP._uci_commit = _a_uci_commit
+FakeAP._uci_apply = _a_uci_apply
+FakeAP._uci_confirm = _a_uci_confirm
+FakeAP._uci_rollback = _a_uci_rollback
+FakeAP._apply_timeout = _apply_timeout
+FakeAP._session_destroy = _a_session_destroy
+FakeAP.calls = _a_calls
+FakeAP.committed_value = _a_committed_value
+FakeAP.stop = _a_stop
+_Handler.do_POST = _a_do_post
+# -- end of apply --
