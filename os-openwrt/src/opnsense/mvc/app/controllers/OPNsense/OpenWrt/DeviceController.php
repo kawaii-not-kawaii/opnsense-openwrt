@@ -35,14 +35,14 @@ class DeviceController extends \OPNsense\Base\IndexController
     public function indexAction($uuid = null)
     {
         $name = null;
-        if (!empty($uuid)) {
+        if (!empty($uuid) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $uuid)) {
             $node = (new OpenWrt())->getNodeByReference('devices.device.' . $uuid);
             if ($node !== null) {
                 $name = (string)$node->name;
             }
         }
         $this->view->deviceName = $name;
-        $this->view->deviceUuid = $uuid;
+        $this->view->deviceUuid = $name !== null ? $uuid : null;
         $this->view->pick('OPNsense/OpenWrt/device');
     }
 }

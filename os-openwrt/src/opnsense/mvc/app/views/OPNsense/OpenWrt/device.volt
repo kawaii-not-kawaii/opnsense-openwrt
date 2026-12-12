@@ -24,7 +24,7 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 #}
 
-<h2>{% if deviceName is not empty %}{{ deviceName }}{% else %}{{ lang._('unknown device') }}{% endif %}</h2>
+<h2>{% if deviceName is not empty %}{{ deviceName|escape }}{% else %}{{ lang._('unknown device') }}{% endif %}</h2>
 
 <ul class="nav nav-tabs" data-tabs="tabs" id="maintabs">
     <li class="active"><a data-toggle="tab" href="#tab_overview">{{ lang._('Overview') }}</a></li>
