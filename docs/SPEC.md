@@ -37,6 +37,7 @@ os-openwrt/
       lib/setup.py, lib/ssh.py  (setup over SSH, host key probe; SPEC 5)
       lib/apply.py              (apply with rollback)
       lib/clients.py            (client list and router-side names)
+      lib/wireless.py           (Radios and Networks: allowed values, validation)
       lib/updates.py            (update check)
       acl/opnsense.json         (rpcd ACL installed on each AP)
   src/opnsense/service/conf/actions.d/actions_openwrt.conf
@@ -207,6 +208,10 @@ The radio's `iwinfo` device is found through `network.wireless status` (section 
 | Hidden | `hidden` | on/off |
 
 Other options in these sections (for example `hostapd_bss_options`, `network`, roaming settings) are never touched. Adding or deleting networks is out of scope for version 1.
+
+Password rules: `get-wireless` reports only `has_key`. A password is required when switching from `none`/`owe` to a PSK/SAE mode and when the section has no key yet. Switching to `none`/`owe` leaves the `key` option in place (hostapd ignores it for those modes, and the plugin never deletes a secret the user did not ask to remove); switching back asks for a new password.
+
+Validation (§7.1, §7.2): only the fields sent are considered; a value equal to the AP's current one is always accepted and not sent, so a current value outside the lists (for example `psk2+ccmp` set in LuCI) does not block saving another field. Enabling a radio or network, or clearing Hidden, deletes `disabled` / `hidden` (the OpenWrt default). Failures are `INVALID` with `"fields": {field: message}`. Backend: `openwrt.py get-wireless <uuid>`, `set-radio <uuid> <section> <form-file>`, `set-network <uuid> <section> <form-file>`; the form file (a JSON object) is handled like the `apply` changes file (§6).
 
 ### 7.3 System
 

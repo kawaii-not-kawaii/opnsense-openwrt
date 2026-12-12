@@ -1207,3 +1207,90 @@ FakeAP._hostapd_phy1_ap0_get_clients = _wrap_get_clients(
     "phy1-ap0", FakeAP._hostapd_phy1_ap0_get_clients)
 FakeAP._iwinfo_assoclist = _iwinfo_assoclist
 # -- end of clients --
+# -- wireless (issues #9, #10) --
+# iwinfo freqlist / txpowerlist / countrylist as rpcd-mod-iwinfo answers
+# them ({"results": [...]}), shaped like a MediaTek AP in Japan. The 5 GHz
+# list has restricted entries (weather-radar DFS 120-128, 149-165 not
+# allowed in JP) and one 6 GHz frequency that must be filtered by band.
+# Per-instance overrides: ap.freqlist / ap.txpowerlist / ap.countrylist
+# {ifname: [entries]}. WIRELESS_ACL is the shipped ACL's read and write
+# calls (SPEC 4.4) for the tests of the Radios and Networks tabs.
+
+
+def _freq(channel, mhz, restricted=False):
+    return {"channel": channel, "mhz": mhz, "restricted": restricted,
+            "flags": ["no_ir", "radar_detection"] if restricted else [],
+            "active": False}
+
+
+WIFI_FREQLIST = {
+    "phy0-ap0": [_freq(c, 2407 + 5 * c) for c in range(1, 14)] +
+                [_freq(14, 2484, True)],
+    "phy1-ap0": [_freq(c, 5000 + 5 * c) for c in (36, 40, 44, 48)] +
+                [_freq(c, 5000 + 5 * c) for c in (52, 56, 60, 64)] +
+                [_freq(c, 5000 + 5 * c, c in (120, 124, 128))
+                 for c in range(100, 145, 4)] +
+                [_freq(c, 5000 + 5 * c, True) for c in range(149, 166, 4)] +
+                [_freq(1, 5955)],
+}
+WIFI_FREQLIST["phy1-ap0"][0]["active"] = True
+WIFI_HTMODES = {
+    "phy0-ap0": ["HT20", "HT40", "HE20", "HE40"],
+    "phy1-ap0": ["HT20", "HT40", "VHT20", "VHT40", "VHT80", "VHT160",
+                 "HE20", "HE40", "HE80", "HE160"],
+}
+WIFI_TXPOWERLIST = {
+    name: [{"dbm": d, "mw": int(round(10 ** (d / 10.0))),
+            "active": d == top} for d in range(0, top + 1)]
+    for name, top in (("phy0-ap0", 20), ("phy1-ap0", 23))
+}
+WIFI_COUNTRYLIST = [{"code": c, "country": n, "active": c == "JP"}
+                    for c, n in (("00", "World"), ("DE", "Germany"),
+                                 ("JP", "Japan"), ("US", "United States"))]
+
+WIRELESS_ACL = copy.deepcopy(STATUS_ACL)
+WIRELESS_ACL["ubus"]["iwinfo"] = ["devices", "info", "assoclist", "freqlist",
+                                  "txpowerlist", "countrylist"]
+WIRELESS_ACL["ubus"]["uci"] = list(APPLY_ACL["ubus"]["uci"])
+OBJECTS["iwinfo"] = ["devices", "info", "assoclist", "freqlist",
+                     "txpowerlist", "countrylist"]
+
+
+def _w_table(self, attr, default, ifname):
+    table = getattr(self, attr, None)
+    table = default if table is None else table
+    return table.get(ifname) if isinstance(table, dict) else table
+
+
+def _w_freqlist(self, _token, args):
+    rows = _w_table(self, "freqlist", WIFI_FREQLIST, args.get("device"))
+    return (4, None) if rows is None else (0, {"results": copy.deepcopy(rows)})
+
+
+def _w_txpowerlist(self, _token, args):
+    rows = _w_table(self, "txpowerlist", WIFI_TXPOWERLIST,
+                    args.get("device"))
+    return (4, None) if rows is None else (0, {"results": copy.deepcopy(rows)})
+
+
+def _w_countrylist(self, _token, args):
+    if args.get("device") not in WIFI_FREQLIST:
+        return 4, None
+    rows = getattr(self, "countrylist", None)
+    return 0, {"results": copy.deepcopy(WIFI_COUNTRYLIST if rows is None
+                                        else rows)}
+
+
+def _w_info(self, token, args):
+    status, data = _iwinfo_info(self, token, args)
+    if status == 0 and args.get("device") in WIFI_HTMODES:
+        data.setdefault("htmodes", list(WIFI_HTMODES[args["device"]]))
+        data.setdefault("hwmodes", ["ax", "n"])
+    return status, data
+
+
+FakeAP._iwinfo_freqlist = _w_freqlist
+FakeAP._iwinfo_txpowerlist = _w_txpowerlist
+FakeAP._iwinfo_countrylist = _w_countrylist
+FakeAP._iwinfo_info = _w_info
+# -- end of wireless --

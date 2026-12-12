@@ -29,6 +29,12 @@ Subcommands:
                            the file (JSON list of [config, section, option,
                            value], directly in the run dir) is read and
                            deleted first
+  get-wireless <uuid>      radios with allowed values, AP networks (no keys)
+  set-radio <uuid> <section> <form-file>
+  set-network <uuid> <section> <form-file>
+                           validate a Radios / Networks form (JSON object,
+                           directly in the run dir, read and deleted first)
+                           and apply it with rollback (SPEC 7.1, 7.2)
 """
 
 import argparse
@@ -45,6 +51,7 @@ from lib import overview  # noqa: E402  (issue #5: overview)
 from lib import status  # noqa: E402  (issue #6: status)
 from lib import apply  # noqa: E402  (issue #8: apply)
 from lib import clients  # noqa: E402  (issue #7: clients)
+from lib import wireless  # noqa: E402  (issues #9, #10: wireless)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -225,6 +232,41 @@ def _add_apply_parser(sub):
     p.add_argument("changes_file")
     p.set_defaults(func=cmd_apply)
 # -- end of apply --
+# -- wireless (issues #9, #10) --
+def cmd_get_wireless(args):
+    device = _device(args.uuid)
+    with ubus.client_for(device, config.ensure_rundir()) as client:
+        return wireless.collect(client)
+
+
+def _cmd_save(args, saver):
+    # Read and delete the form file first (it can hold a Wi-Fi key).
+    rundir = config.ensure_rundir()
+    form = apply.read_run_file(args.form_file, rundir)
+    wireless.check_section(args.section)
+    return saver(_device(args.uuid), args.section, form, rundir)
+
+
+def cmd_set_radio(args):
+    return _cmd_save(args, wireless.set_radio)
+
+
+def cmd_set_network(args):
+    return _cmd_save(args, wireless.set_network)
+
+
+def _add_wireless_parsers(sub):
+    p = sub.add_parser("get-wireless", add_help=False)
+    p.add_argument("uuid")
+    p.set_defaults(func=cmd_get_wireless)
+    for name, func in (("set-radio", cmd_set_radio),
+                       ("set-network", cmd_set_network)):
+        p = sub.add_parser(name, add_help=False)
+        p.add_argument("uuid")
+        p.add_argument("section")
+        p.add_argument("form_file")
+        p.set_defaults(func=func)
+# -- end of wireless --
 
 
 def build_parser():
@@ -257,6 +299,7 @@ def build_parser():
     _add_status_parser(sub)
     _add_apply_parser(sub)  # issue #8
     _add_clients_parser(sub)
+    _add_wireless_parsers(sub)  # issues #9, #10
     return parser
 
 
