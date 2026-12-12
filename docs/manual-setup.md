@@ -40,7 +40,7 @@ cat > "$ACL" <<'EOF'
         "file": ["exec"]
       },
       "uci": ["wireless", "system"],
-      "file": { "/sbin/wifi": ["exec"] }
+      "file": { "/sbin/wifi up": ["exec"] }
     }
   }
 }

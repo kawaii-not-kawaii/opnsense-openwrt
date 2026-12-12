@@ -38,7 +38,7 @@ Subcommands:
   set-hostname <uuid> <hostname>
                            change system.@system[0].hostname with rollback
   reboot <uuid>            ubus system reboot
-  wifi-restart <uuid>      run /sbin/wifi on the AP (rpcd file exec)
+  wifi-restart <uuid>      run "/sbin/wifi up" on the AP (rpcd file exec)
 """
 
 import argparse

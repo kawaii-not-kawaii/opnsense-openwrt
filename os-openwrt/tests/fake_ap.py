@@ -1307,7 +1307,7 @@ FakeAP._iwinfo_info = _w_info
 SYSTEM_ACL = copy.deepcopy(APPLY_ACL)
 SYSTEM_ACL["ubus"]["system"] = ["board", "info", "reboot"]
 SYSTEM_ACL["ubus"]["file"] = ["read", "exec"]
-SYSTEM_ACL["file"]["/sbin/wifi"] = ["exec"]
+SYSTEM_ACL["file"]["/sbin/wifi up"] = ["exec"]
 # -- end of system --
 # -- netifd on OpenWrt 25.12 (issue #33) --
 # network.wireless is a ucode object there: status/up/down declare only
@@ -1318,7 +1318,9 @@ SYSTEM_ACL["file"]["/sbin/wifi"] = ["exec"]
 # (from ap.iwinfo / STATUS_IWINFO) and, like the real one, each
 # interface's Wi-Fi key. file exec of /sbin/wifi records its params in
 # ap.wifi_runs and exits with ap.wifi_exit (default 0). The exec ACL check
-# is rpcd's: the bare path, else "path arg1 arg2 ...".
+# is rpcd's (file.c rpc_file_exec_run): the bare path; failing that, and
+# only when "params" was sent, "path" plus each string param joined by
+# single spaces.
 WIFI_COMMAND = "/sbin/wifi"
 OBJECTS["luci-rpc"] = ["getBoardJSON", "getHostHints", "getNetworkDevices",
                        "getWirelessDevices"]
@@ -1364,13 +1366,25 @@ def _luci_rpc_wireless(self, token, _args):
 _rpcd_file_exec = FakeAP._file_exec
 
 
+def _exec_allowed(self, token, path):
+    """rpc_session_access(sid, "file", path, "exec"): fnmatch on both."""
+    acl = self._acl(token)
+    if acl == "*":
+        return True
+    return any(fnmatch.fnmatchcase(path, pattern) and
+               any(fnmatch.fnmatchcase("exec", op) for op in ops)
+               for pattern, ops in acl.get("file", {}).items())
+
+
 def _x_file_exec(self, token, args):
     command, params = args.get("command"), args.get("params")
-    allowed = self._file_allowed(token, command, "exec")
+    if not command:
+        return 2, None
+    allowed = _exec_allowed(self, token, command)
     if not allowed and isinstance(params, list):
-        cmdstr = " ".join([command or ""] + [p for p in params
-                                             if isinstance(p, str)])
-        allowed = self._file_allowed(token, cmdstr, "exec")
+        cmdstr = " ".join([command] + [p for p in params
+                                       if isinstance(p, str)])
+        allowed = _exec_allowed(self, token, cmdstr)
     if not allowed:
         return 6, None
     if command != WIFI_COMMAND:
