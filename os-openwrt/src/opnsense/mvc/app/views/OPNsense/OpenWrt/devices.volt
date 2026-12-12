@@ -39,9 +39,16 @@ POSSIBILITY OF SUCH DAMAGE.
             expires: '{{ lang._('Expires') }}',
             matchesPin: '{{ lang._('This is the pinned certificate.') }}',
             differsPin: '{{ lang._('This certificate differs from the pinned one. Only continue if the access point got a new certificate.') }}',
-            checkFp: '{{ lang._('Compare the fingerprint with the certificate on the access point (see docs/manual-setup.md, step 2). Trust this certificate?') }}',
+            checkFp: '{{ lang._('Compare the fingerprints with the certificate and the SSH host key on the access point (see docs/manual-setup.md, step 2). Trust them?') }}',
+            certificate: '{{ lang._('HTTPS certificate') }}',
+            sshHostKeys: '{{ lang._('SSH host keys') }}',
+            sshPort: '{{ lang._('SSH port') }}',
+            scanAgain: '{{ lang._('Scan again') }}',
+            sshUsed: '{{ lang._('Setup logs in over SSH and accepts only this host key:') }}',
+            hostkeyPinned: '{{ lang._('Host key from the last setup') }}',
+            hostkeyDiffers: '{{ lang._('This SSH host key differs from the one seen at the last setup. Only continue if the access point got new host keys.') }}',
             rootPassword: '{{ lang._('Root password of the access point') }}',
-            rootHelp: '{{ lang._('Used once to create the restricted login opnsense. It is not stored.') }}',
+            rootHelp: '{{ lang._('Used once, over SSH, to create the restricted login opnsense. It is not stored.') }}',
             trustSetup: '{{ lang._('Trust and set up') }}',
             cancel: '{{ lang._('Cancel') }}',
             close: '{{ lang._('Close') }}',
@@ -195,20 +202,43 @@ POSSIBILITY OF SUCH DAMAGE.
             });
         }
 
-        /* load the record, then probe its certificate */
-        function probeDevice(uuid, callback) {
+        /* the SSH host key setup uses: ed25519, else ecdsa, else rsa */
+        function preferredHostKey(keys) {
+            const order = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-rsa'];
+            const sorted = (keys || []).slice().sort(function (a, b) {
+                return order.indexOf(a.type) - order.indexOf(b.type);
+            });
+            return sorted.length ? sorted[0] : null;
+        }
+
+        /* certificate (and with sshPort, SSH host keys) of a device record */
+        function probeHost(dev, sshPort, callback, onError) {
+            const url = sshPort ? '/api/openwrt/devices/probe' : '/api/openwrt/devices/probe_cert';
+            const params = {host: dev.host, port: dev.port};
+            if (sshPort) {
+                params.ssh_port = sshPort;
+            }
+            ajaxCall(url, params, function (cert) {
+                if (!cert || cert.error || !cert.sha256 || (sshPort && !preferredHostKey(cert.ssh_hostkeys))) {
+                    onError(errorText(cert));
+                    return;
+                }
+                callback(cert);
+            });
+        }
+
+        /* load the record, then probe it */
+        function probeDevice(uuid, callback, sshPort) {
             ajaxGet('/api/openwrt/devices/get_device/' + encodeURIComponent(uuid), {}, function (rec) {
                 const dev = rec && rec.device ? rec.device : null;
                 if (!dev) {
                     showMessage(BootstrapDialog.TYPE_DANGER, T.failed, $('<p>').text(T.failed));
                     return;
                 }
-                ajaxCall('/api/openwrt/devices/probe_cert', {host: dev.host, port: dev.port}, function (cert) {
-                    if (!cert || cert.error || !cert.sha256) {
-                        showMessage(BootstrapDialog.TYPE_DANGER, T.failed, $('<p>').text(errorText(cert)));
-                        return;
-                    }
+                probeHost(dev, sshPort, function (cert) {
                     callback(dev, cert);
+                }, function (text) {
+                    showMessage(BootstrapDialog.TYPE_DANGER, T.failed, $('<p>').text(text));
                 });
             });
         }
@@ -221,18 +251,49 @@ POSSIBILITY OF SUCH DAMAGE.
             return details(pairs);
         }
 
+        /* fingerprints shown for confirmation; returns the host key setup will use */
+        function renderProbe($box, dev, cert) {
+            const pinned = (dev.cert_sha256 || '').toLowerCase();
+            const pinnedKey = dev.ssh_hostkey_sha256 || '';
+            const used = preferredHostKey(cert.ssh_hostkeys);
+            $box.empty();
+            $box.append($('<h4>').text(T.certificate));
+            $box.append(certDetails(dev, cert));
+            if (pinned && pinned === cert.sha256) {
+                $box.append($('<p class="text-success">').text(T.matchesPin));
+            } else if (pinned) {
+                $box.append($('<p class="text-danger">').text(T.differsPin));
+            }
+            $box.append($('<h4>').text(T.sshHostKeys + ' (' + T.sshPort + ' ' + cert.ssh_port + ')'));
+            $box.append(details(cert.ssh_hostkeys.map(function (k) {
+                return [k.type, k.sha256];
+            })));
+            $box.append($('<p>').text(T.sshUsed + ' ').append($('<code>').text(used.type + ' ' + used.sha256)));
+            if (pinnedKey) {
+                $box.append(details([[T.hostkeyPinned, pinnedKey]]));
+                if (pinnedKey !== used.sha256) {
+                    $box.append($('<p class="text-danger">').text(T.hostkeyDiffers));
+                }
+            }
+            $box.append($('<p>').text(T.checkFp));
+            return used;
+        }
+
         function openSetup(uuid) {
-            probeDevice(uuid, function (dev, cert) {
-                const pinned = (dev.cert_sha256 || '').toLowerCase();
+            probeDevice(uuid, function (dev, firstCert) {
+                let cert = firstCert;
+                let used = null;
                 const $body = $('<div>');
                 $body.append($('<p>').append($('<strong>').text(dev.name + ' (' + dev.host + ':' + dev.port + ')')));
-                $body.append(certDetails(dev, cert));
-                if (pinned && pinned === cert.sha256) {
-                    $body.append($('<p class="text-success">').text(T.matchesPin));
-                } else if (pinned) {
-                    $body.append($('<p class="text-danger">').text(T.differsPin));
-                }
-                $body.append($('<p>').text(T.checkFp));
+                const $probe = $('<div>');
+                $body.append($probe);
+                used = renderProbe($probe, dev, cert);
+                const $sshPort = $('<input type="number" min="1" max="65535" class="form-control" style="width: 8em; display: inline-block;">')
+                    .val(cert.ssh_port);
+                const $rescan = $('<button type="button" class="btn btn-default btn-sm">').text(T.scanAgain);
+                $body.append($('<div class="form-group">')
+                    .append($('<label>').text(T.sshPort))
+                    .append($('<div>').append($sshPort).append(' ').append($rescan)));
                 const $pw = $('<input type="password" class="form-control" autocomplete="new-password">');
                 $body.append($('<div class="form-group">')
                     .append($('<label>').text(T.rootPassword))
@@ -240,7 +301,21 @@ POSSIBILITY OF SUCH DAMAGE.
                     .append($('<small class="help-block">').text(T.rootHelp)));
                 const $status = $('<p>');
                 $body.append($status);
+                $rescan.on('click', function () {
+                    $rescan.prop('disabled', true);
+                    $status.attr('class', '').text(T.working);
+                    probeHost(dev, String($sshPort.val()), function (fresh) {
+                        $rescan.prop('disabled', false);
+                        $status.attr('class', '').text('');
+                        cert = fresh;
+                        used = renderProbe($probe, dev, cert);
+                    }, function (text) {
+                        $rescan.prop('disabled', false);
+                        $status.attr('class', 'text-danger').text(text);
+                    });
+                });
 
+                const pinned = (dev.cert_sha256 || '').toLowerCase();
                 BootstrapDialog.show({
                     type: pinned && pinned !== cert.sha256 ? BootstrapDialog.TYPE_WARNING : BootstrapDialog.TYPE_PRIMARY,
                     title: T.setupTitle,
@@ -265,26 +340,32 @@ POSSIBILITY OF SUCH DAMAGE.
                             btn.disable();
                             btn.spin();
                             dlg.setClosable(false);
+                            $rescan.prop('disabled', true);
                             $status.attr('class', '').text(T.working);
-                            ajaxCall('/api/openwrt/devices/setup/' + encodeURIComponent(uuid),
-                                {root_password: password, cert_sha256: cert.sha256},
-                                function (data) {
-                                    dlg.close();
-                                    reloadAll();
-                                    if (data && data.result === 'ok') {
-                                        const board = data.board || {};
-                                        showMessage(BootstrapDialog.TYPE_SUCCESS, T.done, details([
-                                            [T.model, board.model], [T.firmware, board.release],
-                                            [T.fingerprint, formatFp(data.cert_sha256)]
-                                        ]));
-                                    } else {
-                                        showMessage(BootstrapDialog.TYPE_DANGER, T.failed, $('<p>').text(errorText(data)));
-                                    }
-                                });
+                            /* the port and key that were shown, not the input's current value */
+                            ajaxCall('/api/openwrt/devices/setup/' + encodeURIComponent(uuid), {
+                                root_password: password,
+                                cert_sha256: cert.sha256,
+                                ssh_hostkey_sha256: used.sha256,
+                                ssh_port: cert.ssh_port
+                            }, function (data) {
+                                dlg.close();
+                                reloadAll();
+                                if (data && data.result === 'ok') {
+                                    const board = data.board || {};
+                                    showMessage(BootstrapDialog.TYPE_SUCCESS, T.done, details([
+                                        [T.model, board.model], [T.firmware, board.release],
+                                        [T.fingerprint, formatFp(data.cert_sha256)],
+                                        [T.sshHostKeys, data.ssh_hostkey_sha256]
+                                    ]));
+                                } else {
+                                    showMessage(BootstrapDialog.TYPE_DANGER, T.failed, $('<p>').text(errorText(data)));
+                                }
+                            });
                         }
                     }]
                 });
-            });
+            }, '22');
         }
 
         function openTrustCert(uuid) {
@@ -459,7 +540,7 @@ POSSIBILITY OF SUCH DAMAGE.
 </div>
 
 <div class="content-box" style="padding: 1em;">
-    <p>{{ lang._('After adding an access point, use the key button to set it up: the plugin shows the certificate of the access point for you to confirm, then uses the root password once to create the restricted login opnsense.') }}</p>
+    <p>{{ lang._('After adding an access point, use the key button to set it up: the plugin shows the HTTPS certificate and the SSH host key of the access point for you to confirm, then logs in over SSH with the root password once to create the restricted login opnsense.') }}</p>
     <p>{{ lang._('Deleting a device here does not change the access point. To remove the login there, run on the access point:') }}</p>
     <pre id="remove-login-commands">for s in $(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='opnsense'$/\1/p"); do uci delete "rpcd.$s"; done
 uci commit rpcd

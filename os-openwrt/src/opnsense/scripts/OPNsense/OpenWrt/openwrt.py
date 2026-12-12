@@ -11,13 +11,17 @@ Subcommands:
   status <uuid>            board, system, radios and networks for the Overview tab
   check-updates <uuid|all> check firmware and packages, store updates.json
   update-status            print the stored update results
-  setup <uuid> <password-file> <cert_sha256>
-                           create the restricted login on the AP (SPEC 5);
-                           returns the generated credentials for the API
-                           controller to store; the file holds the root
-                           password and is deleted before connecting
+  probe <host> <https-port> <ssh-port>
+                           certificate (as probe-cert) and SSH host key
+                           fingerprints, for the setup dialog
+  setup <uuid> <password-file> <cert_sha256> <ssh_hostkey_sha256> [ssh-port]
+                           create the restricted login on the AP over SSH
+                           (SPEC 5); returns the generated credentials for
+                           the API controller to store; the file holds the
+                           root password and is deleted before connecting
   trust-cert <uuid> <cert_sha256>
                            succeed if a fresh probe shows this fingerprint
+  clients <uuid>           connected stations with router-side names (issue #7)
   overview                 state, model, firmware, clients and update
                            summary of every device record (issue #5)
   apply <uuid> <changes-file>
@@ -40,6 +44,7 @@ from lib import changelog, setup  # noqa: E402  (issue #3: setup)
 from lib import overview  # noqa: E402  (issue #5: overview)
 from lib import status  # noqa: E402  (issue #6: status)
 from lib import apply  # noqa: E402  (issue #8: apply)
+from lib import clients  # noqa: E402  (issue #7: clients)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -52,8 +57,8 @@ class _Parser(argparse.ArgumentParser):
     def exit(self, status=0, message=None):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
-                           "{version,probe-cert,board,status,check-updates,update-status,setup,trust-cert,"
-                           "overview,apply} ...")
+                           "{version,probe,probe-cert,board,status,check-updates,update-status,setup,"
+                           "trust-cert,overview,clients,apply} ...")
 
 
 def _device(uuid):
@@ -109,7 +114,34 @@ def _add_status_parser(sub):
     p.add_argument("uuid")
     p.set_defaults(func=cmd_status)
 # -- end of status --
+# -- clients (issue #7) --
+def cmd_clients(args):
+    device = _device(args.uuid)
+    with ubus.client_for(device, config.ensure_rundir()) as client:
+        return clients.collect(client)
+
+
+def _add_clients_parser(sub):
+    p = sub.add_parser("clients", add_help=False)
+    p.add_argument("uuid")
+    p.set_defaults(func=cmd_clients)
+# -- end of clients --
 # -- setup and trust-cert (issue #3, SPEC section 5) -----------------
+
+def _port(value, what):
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        port = 0
+    if not 1 <= port <= 65535:
+        raise OpenWrtError(INVALID, "invalid %s" % what)
+    return port
+
+
+def cmd_probe(args):
+    return setup.probe(args.host, _port(args.port, "port"),
+                       _port(args.ssh_port, "SSH port"))
+
 
 def cmd_setup(args):
     # Read and delete the root password file before anything else, so it
@@ -117,14 +149,17 @@ def cmd_setup(args):
     rundir = config.ensure_rundir()
     root_password = setup.read_secret_file(args.password_file, rundir)
     device = config.load_device(args.uuid)
-    host = "host=%s:%s" % (device.host, device.port)
+    ssh_port = _port(args.ssh_port, "SSH port")
+    host = "host=%s:%s ssh=%s" % (device.host, device.port, ssh_port)
     try:
-        result = setup.setup(device, root_password, args.cert_sha256, rundir)
+        result = setup.setup(device, root_password, args.cert_sha256,
+                             args.ssh_hostkey_sha256, rundir, ssh_port)
     except Exception as exc:
         changelog.log(device.name, "setup", host, changelog.result_of(exc))
         raise
-    changelog.log(device.name, "setup", "%s cert=%s user=%s"
-                  % (host, result["cert_sha256"], result["username"]), "ok")
+    changelog.log(device.name, "setup", "%s cert=%s hostkey=%s user=%s"
+                  % (host, result["cert_sha256"],
+                     result["ssh_hostkey_sha256"], result["username"]), "ok")
     return result
 
 
@@ -143,10 +178,18 @@ def cmd_trust_cert(args):
 
 
 def _add_setup_parsers(sub):
+    p = sub.add_parser("probe", add_help=False)
+    p.add_argument("host")
+    p.add_argument("port")
+    p.add_argument("ssh_port")
+    p.set_defaults(func=cmd_probe)
+
     p = sub.add_parser("setup", add_help=False)
     p.add_argument("uuid")
     p.add_argument("password_file")
     p.add_argument("cert_sha256")
+    p.add_argument("ssh_hostkey_sha256")
+    p.add_argument("ssh_port", nargs="?", default="22")
     p.set_defaults(func=cmd_setup)
 
     p = sub.add_parser("trust-cert", add_help=False)
@@ -213,6 +256,7 @@ def build_parser():
     _add_overview_parsers(sub)
     _add_status_parser(sub)
     _add_apply_parser(sub)  # issue #8
+    _add_clients_parser(sub)
     return parser
 
 

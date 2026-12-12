@@ -1,6 +1,6 @@
 # Manual setup of an access point
 
-The plugin normally sets up an access point itself (SPEC section 5): you confirm the certificate, enter the root password once, and it creates a restricted rpcd login `opnsense`. Use this page when that is not possible, for example when you do not want to give the root password to OPNsense. The script below does the same steps 3.1 to 3.4 by hand.
+The plugin normally sets up an access point itself (SPEC section 5): you confirm the HTTPS certificate and the SSH host key, enter the root password once, and it logs in over SSH and creates a restricted rpcd login `opnsense`. Use this page when that is not possible, for example when SSH password login is off on the access point or you do not want to give the root password to OPNsense. The script below does the same steps 3.1 to 3.4 by hand.
 
 ## 1. Run the script on the access point
 
@@ -91,6 +91,8 @@ The plugin pins the access point's HTTPS certificate by its SHA-256 fingerprint 
 - for a DER file without openssl: `sha256sum /etc/uhttpd.crt`. The file is DER if it does not start with `-----BEGIN`.
 
 The **Set up** dialog in OPNsense shows the fingerprint it sees; it must be the same.
+
+The dialog also shows the SSH host key fingerprints. Compare them on the access point with `dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key | grep Fingerprint` (and `dropbear_rsa_host_key`); it prints `Fingerprint: SHA256:...` in the same form as the dialog.
 
 ## 3. Enter the device in OPNsense
 

@@ -10,24 +10,30 @@
 # <root-password-file>: file on the router holding the VM's root password
 # (mode 0600 is enforced, the file is deleted when the script ends). Without
 # it the script reads the password from the environment variable OOW_ROOT_PW_FILE.
-# Optional environment: OOW_PORT (default 443).
+# Optional environment: OOW_PORT (default 443), OOW_SSH_PORT (default 22),
+# OOW_PROG (backend to test, default the installed one), OOW_TMPDIR (parent
+# of the temporary directory, default /tmp).
 #
-# Steps: version, probe-cert, setup, board, check-updates, update-status,
-# restricted login (allowed call works, calls outside the ACL are denied).
-# Passwords are never printed.
+# Steps: version, probe-cert, probe (certificate and SSH host keys), setup
+# with a wrong host key (refused before the password is sent), setup over
+# SSH (root password never in the process list), board, setup again
+# (idempotent), check-updates, update-status, restricted login (allowed
+# call works, calls outside the ACL are denied). Passwords are never
+# printed.
 
-PROG=/usr/local/opnsense/scripts/OPNsense/OpenWrt/openwrt.py
+PROG=${OOW_PROG:-/usr/local/opnsense/scripts/OPNsense/OpenWrt/openwrt.py}
 PY=/usr/local/bin/python3
 VM=${1:-}
 PWSRC=${2:-${OOW_ROOT_PW_FILE:-}}
 PORT=${OOW_PORT:-443}
+SSH_PORT=${OOW_SSH_PORT:-22}
 
 [ -n "$VM" ] || { echo "usage: sh -s -- <vm-ip> [<root-password-file>] < vm_e2e.sh" >&2; exit 2; }
 [ -x "$PROG" ] || [ -f "$PROG" ] || { echo "backend not installed: $PROG" >&2; exit 2; }
 [ -n "$PWSRC" ] && [ -f "$PWSRC" ] || { echo "root password file missing" >&2; exit 2; }
 
 umask 077
-T=$(mktemp -d /tmp/oow-e2e.XXXXXX) || exit 2
+T=$(mktemp -d "${OOW_TMPDIR:-/tmp}/oow-e2e.XXXXXX") || exit 2
 cleanup() {
     rm -rf "$T"
     [ -n "$PWSRC" ] && rm -f "$PWSRC"
@@ -102,30 +108,92 @@ if [ ${#CERT} -ne 64 ]; then
     exit 1
 fi
 
-# 3. setup: the root password file is consumed (deleted) by the backend
-cp "$PWSRC" "$OPENWRT_RUNDIR/rootpw"
-chmod 0600 "$OPENWRT_RUNDIR/rootpw"
-$PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" > "$T/setup.json"
+# 3. probe: certificate and SSH host keys (the setup dialog's data)
+$PY "$PROG" probe "$VM" "$PORT" "$SSH_PORT" > "$T/probe2.json"
+check "probe" "$T/probe2.json" \
+    'd["sha256"] == "'"$CERT"'" and d["ssh_hostkeys"] and all(k["sha256"].startswith("SHA256:") and len(k["sha256"]) == 50 for k in d["ssh_hostkeys"])'
+# the key the dialog would pick: ed25519, else ecdsa, else rsa
+HOSTKEY=$($PY -I -c '
+import json, sys
+keys = json.load(open(sys.argv[1])).get("ssh_hostkeys") or []
+order = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
+         "ecdsa-sha2-nistp521", "ssh-rsa"]
+keys.sort(key=lambda k: order.index(k["type"]) if k["type"] in order else 99)
+print(keys[0]["sha256"] if keys else "")
+' "$T/probe2.json")
+if [ -z "$HOSTKEY" ]; then
+    fail "abort" "no SSH host key fingerprint, cannot continue"
+    exit 1
+fi
+
+# root password file for one setup run (the backend deletes it)
+rootpw() {
+    cp "$PWSRC" "$OPENWRT_RUNDIR/rootpw"
+    chmod 0600 "$OPENWRT_RUNDIR/rootpw"
+}
+
+# 4. a host key other than the AP's: refused before any password is sent
+rootpw
+WRONG="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+$PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" "$WRONG" "$SSH_PORT" > "$T/wrong.json"
+check "setup with a wrong host key is refused" "$T/wrong.json" \
+    'd.get("error") == "HOSTKEY_CHANGED"'
+[ ! -e "$OPENWRT_RUNDIR/rootpw" ] && pass "refused setup deleted the root password file" \
+    || fail "refused setup deleted the root password file"
+
+# 5. setup over SSH, watching the process list for the root password
+rootpw
+$PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" "$HOSTKEY" "$SSH_PORT" > "$T/setup.json" &
+SETUP_PID=$!
+: > "$T/ps.txt"
+while kill -0 "$SETUP_PID" 2>/dev/null; do
+    ps -axwwe >> "$T/ps.txt" 2>/dev/null
+    sleep 0.2
+done
+wait "$SETUP_PID"
 check "setup" "$T/setup.json" \
-    'd["status"] == "ok" and d["username"] == "opnsense" and d["cert_sha256"] == "'"$CERT"'" and len(d["password"]) == 32 and d["board"]["hostname"]'
+    'd["status"] == "ok" and d["username"] == "opnsense" and d["cert_sha256"] == "'"$CERT"'" and d["ssh_hostkey_sha256"] == "'"$HOSTKEY"'" and len(d["password"]) == 32 and d["board"]["hostname"]'
 [ ! -e "$OPENWRT_RUNDIR/rootpw" ] && pass "setup deleted the root password file" \
     || fail "setup deleted the root password file"
+grep -q 'HostKeyAlias=openwrt-setup' "$T/ps.txt" && pass "process list sampled during setup (ssh seen)" \
+    || fail "process list sampled during setup (ssh seen)"
+grep -qF -f "$PWSRC" "$T/ps.txt" && fail "root password not in the process list or environment" \
+    || pass "root password not in the process list or environment"
+[ -z "$(ls "$OPENWRT_RUNDIR" | grep -v '\.session$')" ] && pass "no askpass or known_hosts file left" \
+    || fail "no askpass or known_hosts file left" "$(ls "$OPENWRT_RUNDIR")"
+grep -qF -f "$PWSRC" "$OPENWRT_LOGFILE" "$T/setup.json" && fail "root password not in log or output" \
+    || pass "root password not in log or output"
 
-# 4. store the generated credentials in the temporary record (what the API does)
-$PY -I -c '
+# store the generated credentials in the temporary record (what the API does)
+store_login() {
+    $PY -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 open(sys.argv[2], "w").write(d.get("password", ""))
 print(d.get("username", "opnsense"))
-' "$T/setup.json" "$T/rpcdpw" > "$T/rpcduser"
-write_config "$(cat "$T/rpcduser")" "$T/rpcdpw" "$CERT"
+' "$1" "$T/rpcdpw" > "$T/rpcduser"
+    write_config "$(cat "$T/rpcduser")" "$T/rpcdpw" "$CERT"
+}
+store_login "$T/setup.json"
 
-# 5. board with the restricted login
+# 6. board with the restricted login
 $PY "$PROG" board "$UUID" > "$T/board.json"
 check "board" "$T/board.json" \
     'd["hostname"] and d["release"]["version"] and d["board_name"]'
 
-# 6. update check, then the stored result
+# 7. setup again: replaces the password of the same login
+cp "$T/rpcdpw" "$T/rpcdpw.first"
+rootpw
+$PY "$PROG" setup "$UUID" "$OPENWRT_RUNDIR/rootpw" "$CERT" "$HOSTKEY" "$SSH_PORT" > "$T/setup2.json"
+check "setup again" "$T/setup2.json" 'd["status"] == "ok" and len(d["password"]) == 32'
+store_login "$T/setup2.json"
+cmp -s "$T/rpcdpw" "$T/rpcdpw.first" && fail "setup again generated a new password" \
+    || pass "setup again generated a new password"
+rm -f "$OPENWRT_RUNDIR/$UUID.session"
+$PY "$PROG" board "$UUID" > "$T/board2.json"
+check "board after setup again" "$T/board2.json" 'd["hostname"]'
+
+# 8. update check, then the stored result
 $PY "$PROG" check-updates "$UUID" > "$T/check.json"
 check "check-updates" "$T/check.json" \
     'd["checked"] and d["devices"]["'"$UUID"'"]["error"] is None and d["devices"]["'"$UUID"'"]["board"]["version"] and d["devices"]["'"$UUID"'"]["packages"]["status"] in ("ok", "error")'
@@ -133,7 +201,7 @@ $PY "$PROG" update-status > "$T/status.json"
 check "update-status" "$T/status.json" \
     'd["checked"] and "'"$UUID"'" in d["devices"]'
 
-# 7. the restricted login: allowed read works, anything outside the ACL is denied
+# 9. the restricted login: allowed read works, anything outside the ACL is denied
 $PY -I - "$BACKEND_DIR" "$UUID" > "$T/acl.out" <<'PYEOF'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -165,7 +233,7 @@ for denied in network_uci_get file_read_passwd file_exec; do
         || fail "restricted login: $denied is ACL_DENIED" "$(grep "^$denied" "$T/acl.out")"
 done
 
-# 8. nothing real was touched; the temporary record goes with $T
+# 10. nothing real was touched; the temporary record goes with $T
 echo
 if [ "$FAILS" -eq 0 ]; then echo "ALL PASS"; else echo "$FAILS step(s) FAILED"; fi
 [ "$FAILS" -eq 0 ]

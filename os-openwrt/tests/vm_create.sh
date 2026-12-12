@@ -70,31 +70,6 @@ exit 0
 UCI
     chmod 0755 mnt/etc/uci-defaults/99-oow-test
 
-    # Stock OpenWrt gives root over HTTP only the file/uci rights that LuCI
-    # needs: not writing /usr/share/rpcd/acl.d, running `rpcd reload` or
-    # editing the rpcd config, which the plugin's setup does as root.
-    # This test-only ACL adds exactly those rights for root.
-    mkdir -p mnt/usr/share/rpcd/acl.d
-    cat > mnt/usr/share/rpcd/acl.d/oow-test-root.json <<'ACL'
-{
-  "oow-test-root": {
-    "description": "test VM only: what os-openwrt setup needs from root",
-    "read": {
-      "ubus": { "uci": ["get"] },
-      "uci": ["rpcd"]
-    },
-    "write": {
-      "ubus": { "uci": ["add", "set", "delete", "commit"], "file": ["write", "exec"] },
-      "uci": ["rpcd"],
-      "file": {
-        "/usr/share/rpcd/acl.d/opnsense.json": ["write"],
-        "/etc/init.d/rpcd reload": ["exec"]
-      }
-    }
-  }
-}
-ACL
-
     # root password: only its hash goes into the image, the clear text only
     # into a root-only file on this host
     if [ ! -s "$PASSFILE" ]; then

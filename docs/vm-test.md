@@ -26,8 +26,9 @@ Variables (defaults in brackets): `VMID` [991], `NAME` [oow-test], `VERSION` [25
 What `create` does: downloads `openwrt-<version>-x86-64-generic-ext4-combined.img.gz` from downloads.openwrt.org, verifies it against the release's `sha256sums`, grows the image to 512 MB (room for packages), mounts the root partition on a loop device and writes into it:
 
 - the `99-oow-test` first-boot script above;
-- the root password hash and `/etc/dropbear/authorized_keys` (your key);
-- `/usr/share/rpcd/acl.d/oow-test-root.json`, see "Root rights" below.
+- the root password hash and `/etc/dropbear/authorized_keys` (your key).
+
+rpcd stays stock: the plugin's setup works over SSH (SPEC 5), so the VM needs no extra rpcd rights.
 
 It then creates VM `<vm-id>` (256 MB, 1 vCPU, SeaBIOS, virtio NIC on the bridge, disk on `STORAGE`, no autostart, tag `oow-test`) with the NIC link down, and prints the MAC address.
 
@@ -59,10 +60,6 @@ Look at the DHCP server's leases for the hostname `oow-test` or the MAC. On OPNs
 
 The release image ships `uhttpd`, `uhttpd-mod-ubus`, `rpcd` and `luci-ssl`, so HTTPS on port 443 with a self-signed certificate works at first boot. Nothing had to be installed. If a future image lacks it: `apk add luci-ssl` on the VM, then `/etc/init.d/uhttpd restart`.
 
-### Root rights (test-only workaround)
-
-On stock OpenWrt 25.12.6, root over HTTP can only do what LuCI needs: root's session has file access only to the paths in `/usr/share/rpcd/acl.d/*.json`. The plugin's setup (SPEC 5) writes `/usr/share/rpcd/acl.d/opnsense.json`, edits the `rpcd` UCI config and runs `/etc/init.d/rpcd reload` as root, and a stock AP answers all three with permission denied (`ACL_DENIED` on `file write`). The VM therefore gets `oow-test-root.json`, which grants root exactly those three things. An access point without it needs the manual setup (`docs/manual-setup.md`) until the setup procedure is changed.
-
 ## Run the end-to-end script
 
 The script runs on the OPNsense router with the plugin installed, and uses the installed backend `/usr/local/opnsense/scripts/OPNsense/OpenWrt/openwrt.py`. It never touches `/conf/config.xml`: it builds a temporary device record, points the backend at temporary paths (`OPENWRT_CONFIG`, `OPENWRT_RUNDIR`, `OPENWRT_UPDATES`, `OPENWRT_LOGFILE`) and deletes everything at the end, so no device record is left behind. The VM keeps the `opnsense` rpcd login, which a re-run replaces.
@@ -74,7 +71,9 @@ ssh root@<proxmox-host> 'cat /root/oow-test.pw' | ssh root@<router> 'umask 077; 
 ssh root@<router> sh -s -- <vm-ip> /tmp/oow.pw < os-openwrt/tests/vm_e2e.sh
 ```
 
-Steps (one `PASS` or `FAIL` line each; exit status 0 only if all pass): `version`, `probe-cert` (64-hex fingerprint, subject, expiry), `setup` (returns `opnsense` login, pinned fingerprint, board; root password file consumed), `board` with the generated login, `check-updates <uuid>` and `update-status` (needs internet access from the router), and the restricted login: `uci get system` is allowed, while `uci get network`, `file read /etc/passwd` and `file exec` are refused with `ACL_DENIED`. Run it twice to check idempotency: the second `setup` must pass and leave one `opnsense` login.
+To test a working copy instead of the installed package, copy `os-openwrt/src/opnsense/scripts/OPNsense/OpenWrt/` to a directory on the router and set `OOW_PROG=<dir>/openwrt.py` (and `OOW_TMPDIR=<dir>` to keep the temporary files there too).
+
+Steps (one `PASS` or `FAIL` line each; exit status 0 only if all pass): `version`; `probe-cert` (64-hex fingerprint, subject, expiry); `probe` (also the SSH host key fingerprints); `setup` with a wrong host key fingerprint (`HOSTKEY_CHANGED`, root password file consumed); `setup` over SSH (returns `opnsense` login, both fingerprints, board; while it runs, `ps -axwwe` is sampled and must never show the root password; no askpass or known_hosts file is left and neither log nor output holds the password); `board` with the generated login; `setup` again (idempotent: a new password that works); `check-updates <uuid>` and `update-status` (needs internet access from the router); and the restricted login: `uci get system` is allowed, while `uci get network`, `file read /etc/passwd` and `file exec` are refused with `ACL_DENIED`. After a run the VM has exactly one `opnsense` login section (`uci -X show rpcd` on the VM).
 
 ## Apply with rollback
 
@@ -96,4 +95,4 @@ qm stop <vm-id>; qm destroy <vm-id> --purge
 rm -rf /var/tmp/oow-image             # downloaded image and work files
 ```
 
-Then create it again as above (the password file is reused, so the router's copy step is unchanged). Remove the old host key if the address is reused: `ssh-keygen -R <vm-ip>`. Never reuse the VM id of a machine you did not create for this purpose.
+Then create it again as above (the password file is reused, so the router's copy step is unchanged). Remove the old host key if the address is reused: `ssh-keygen -R <vm-ip>` (the plugin's setup itself never uses a known_hosts file: it asks you to confirm the fingerprint). Never reuse the VM id of a machine you did not create for this purpose.

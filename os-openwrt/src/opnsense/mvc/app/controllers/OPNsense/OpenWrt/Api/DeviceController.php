@@ -48,4 +48,22 @@ class DeviceController extends ApiControllerBase
         $result = json_decode(trim((string)(new Backend())->configdpRun('openwrt status', [$uuid], false, 60)), true);
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
     }
+
+    // -- clients (issue #7) --
+    /**
+     * Connected stations with router-side names and byte counters (SPEC section 8).
+     * @param string $uuid device id
+     */
+    public function clientsAction($uuid = null)
+    {
+        if (!$this->request->isGet()) {
+            return ['error' => 'INVALID', 'message' => 'GET required'];
+        }
+        if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
+            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+        }
+        $result = json_decode(trim((string)(new Backend())->configdpRun('openwrt clients', [$uuid], false, 60)), true);
+        return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
+    }
+    // -- end of clients --
 }

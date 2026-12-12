@@ -70,7 +70,33 @@ POSSIBILITY OF SUCH DAMAGE.
     </div>
     <div id="tab_radios" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
     <div id="tab_networks" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
-    <div id="tab_clients" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
+    <div id="tab_clients" class="tab-pane fade in">
+        <div class="content-box-main">
+            <div id="cl_error" class="alert alert-danger" style="display:none"></div>
+            <table class="table table-condensed table-striped" id="cl_table">
+                <thead><tr>
+                    <th data-key="hostname">{{ lang._('Name') }}</th>
+                    <th data-key="mac">{{ lang._('MAC') }}</th>
+                    <th data-key="ipv4">{{ lang._('IPv4') }}</th>
+                    <th data-key="ipv6">{{ lang._('IPv6') }}</th>
+                    <th data-key="ssid">{{ lang._('Network') }}</th>
+                    <th data-key="band">{{ lang._('Band') }}</th>
+                    <th data-key="signal">{{ lang._('Signal') }}</th>
+                    <th data-key="rate_down_mbps">{{ lang._('Link down') }}</th>
+                    <th data-key="rate_up_mbps">{{ lang._('Link up') }}</th>
+                    <th data-key="standard">{{ lang._('Standard') }}</th>
+                    <th data-key="connected_s">{{ lang._('Connected') }}</th>
+                    <th data-key="use_down">{{ lang._('Usage down') }}</th>
+                    <th data-key="use_up">{{ lang._('Usage up') }}</th>
+                    <th data-key="bytes_down">{{ lang._('Total down') }}</th>
+                    <th data-key="bytes_up">{{ lang._('Total up') }}</th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+            <p id="cl_empty" style="display:none">{{ lang._('No clients connected') }}</p>
+            <span id="cl_loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
+        </div>
+    </div>
     <div id="tab_system" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
 </div>
 
@@ -172,6 +198,129 @@ $(document).ready(function () {
     }
     $('#ov_refresh').click(load_status);
     load_status();
+
+    // -- clients tab (issue #7) --
+    // Usage is computed here from byte counters of consecutive samples.
+    var CL_INTERVAL = 5000;
+    var clTimer = null, clBusy = false, clPrev = null, clRows = [];
+    var clSort = {key: 'hostname', dir: 1};
+
+    function humanRate(bps) {
+        if (typeof bps !== 'number') { return dash; }
+        var bits = bps * 8, units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'], i = 0;
+        while (bits >= 1000 && i < units.length - 1) { bits /= 1000; i++; }
+        return (i === 0 ? bits.toFixed(0) : bits.toFixed(bits < 10 ? 2 : 1)) + ' ' + units[i];
+    }
+    function humanSize(b) {
+        if (typeof b !== 'number') { return dash; }
+        var units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'], i = 0;
+        while (b >= 1024 && i < units.length - 1) { b /= 1024; i++; }
+        return (i === 0 ? b.toFixed(0) : b.toFixed(1)) + ' ' + units[i];
+    }
+    function humanDuration(s) {
+        if (typeof s !== 'number') { return dash; }
+        return humanUptime(s);
+    }
+    // bytes per second between two counters; null for the first sample, a
+    // reset (counter went down) or a non-positive time step
+    function rateOf(now, before, seconds) {
+        if (typeof now !== 'number' || typeof before !== 'number' || !(seconds > 0) || now < before) {
+            return null;
+        }
+        return (now - before) / seconds;
+    }
+    function clCompute(data) {
+        var seconds = clPrev ? (data.sampled_ms - clPrev.t) / 1000 : 0;
+        var next = {t: data.sampled_ms, byKey: {}};
+        clRows = $.map(data.clients || [], function (c) {
+            var key = c.mac + '|' + c.ifname;    // new key: appeared, no previous sample
+            var before = clPrev ? clPrev.byKey[key] : null;
+            var row = $.extend({}, c, {
+                use_down: before ? rateOf(c.bytes_down, before.d, seconds) : null,
+                use_up: before ? rateOf(c.bytes_up, before.u, seconds) : null
+            });
+            next.byKey[key] = {d: c.bytes_down, u: c.bytes_up};    // vanished clients drop out here
+            return row;
+        });
+        clPrev = next;
+    }
+    function clValue(row, key) {
+        var v = row[key];
+        if (key === 'ipv6') { v = (v || []).join(' '); }
+        return (v === undefined || v === '') ? null : v;
+    }
+    function clRender() {
+        var rows = clRows.slice().sort(function (a, b) {
+            var x = clValue(a, clSort.key), y = clValue(b, clSort.key);
+            if (x === null && y === null) { return 0; }
+            if (x === null) { return 1; }         // unknown values last
+            if (y === null) { return -1; }
+            if (typeof x === 'string' || typeof y === 'string') {
+                return String(x).localeCompare(String(y), undefined, {numeric: true}) * clSort.dir;
+            }
+            return (x - y) * clSort.dir;
+        });
+        var body = $('#cl_table tbody').empty();
+        $.each(rows, function (i, c) {
+            var rate = function (v) { return typeof v === 'number' ? v + ' Mbit/s' : dash; };
+            body.append(row([val(c.hostname), c.mac, val(c.ipv4), (c.ipv6 || []).join(', ') || dash,
+                val(c.ssid), val(c.band),
+                typeof c.signal === 'number' ? c.signal + ' dBm' : dash,
+                rate(c.rate_down_mbps), rate(c.rate_up_mbps),
+                val(c.standard) + (typeof c.width_mhz === 'number' ? ' / ' + c.width_mhz + ' MHz' : ''),
+                humanDuration(c.connected_s),
+                humanRate(c.use_down), humanRate(c.use_up),
+                humanSize(c.bytes_down), humanSize(c.bytes_up)]));
+        });
+        $('#cl_empty').toggle(rows.length === 0);
+        $('#cl_table th').removeClass('cl-sorted').find('i').remove();
+        $('#cl_table th[data-key="' + clSort.key + '"]').addClass('cl-sorted')
+            .append($('<i>').addClass('fa ' + (clSort.dir > 0 ? 'fa-caret-up' : 'fa-caret-down')));
+    }
+    function clPoll() {
+        if (clBusy) { return; }
+        clBusy = true;
+        $('#cl_loading').show();
+        $.ajax({url: '/api/openwrt/device/clients/' + encodeURIComponent(uuid), dataType: 'json'})
+            .done(function (data) {
+                if (data && data.error) {
+                    var text = errorText[data.error] || (data.error + ': ' + (data.message || ''));
+                    $('#cl_error').text(text).show();
+                    clPrev = null;                // a gap: do not diff across it
+                } else if (data && $.isArray(data.clients)) {
+                    $('#cl_error').hide();
+                    clCompute(data);
+                    clRender();
+                }
+            })
+            .fail(function () {
+                $('#cl_error').text(errorText.UNREACHABLE).show();
+                clPrev = null;
+            })
+            .always(function () { clBusy = false; $('#cl_loading').hide(); });
+    }
+    function clVisible() {
+        return !document.hidden && $('#tab_clients').hasClass('active');
+    }
+    function clStart() {
+        if (clTimer !== null || !clVisible()) { return; }
+        clPoll();
+        clTimer = setInterval(clPoll, CL_INTERVAL);
+    }
+    function clStop() {
+        if (clTimer !== null) { clearInterval(clTimer); clTimer = null; }
+        clPrev = null;    // the next sample after a pause has no usable delta
+    }
+    function clSync() { if (clVisible()) { clStart(); } else { clStop(); } }
+    $('#maintabs a[data-toggle="tab"]').on('shown.bs.tab', function () { setTimeout(clSync, 0); });
+    $(document).on('visibilitychange', clSync);
+    $('#cl_table th').css('cursor', 'pointer').click(function () {
+        var key = $(this).data('key');
+        clSort = {key: key, dir: clSort.key === key ? -clSort.dir : 1};
+        clRender();
+    });
+    clSync();
+    // -- end of clients tab --
 });
 </script>
 {% endif %}

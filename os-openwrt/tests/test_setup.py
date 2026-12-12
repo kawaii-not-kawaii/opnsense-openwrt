@@ -1,5 +1,6 @@
-"""Setup, trust-cert and the shipped ACL (SPEC sections 4.4 and 5)."""
+"""Probe, setup over SSH, trust-cert and the shipped ACL (SPEC 4.4, 5)."""
 
+import base64
 import json
 import os
 import re
@@ -12,8 +13,9 @@ import unittest
 import support
 from support import DEVICE_UUID
 import fake_ap
+import fake_ssh
 
-from lib import errors, setup, ubus  # noqa: E402
+from lib import errors, setup, ssh, ubus  # noqa: E402
 
 ROOT_PASSWORD = "R00t-only-for-setup!"
 ACL_PATH = "/usr/share/rpcd/acl.d/opnsense.json"
@@ -35,10 +37,13 @@ class SetupTestCase(unittest.TestCase):
             assert ROOT_PASSWORD not in text, "root password leaked"
 
     def setUp(self):
-        self.ap = fake_ap.FakeAP(
-            self.certs.a_crt, self.certs.a_key,
-            users={"root": {"password": ROOT_PASSWORD, "acl": "*"}}).start()
+        # no built-in users: the opnsense login exists only once setup has
+        # written it, and root cannot log in over ubus at all
+        self.ap = fake_ap.FakeAP(self.certs.a_crt, self.certs.a_key,
+                                 users={}).start()
         self.addCleanup(self.ap.stop)
+        self.sshd = fake_ssh.FakeSSHD(self.ap, ROOT_PASSWORD).start()
+        self.addCleanup(self.sshd.stop)
         self.dir = tempfile.mkdtemp(prefix="openwrt-setup-")
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.config = os.path.join(self.dir, "config.xml")
@@ -65,7 +70,7 @@ class SetupTestCase(unittest.TestCase):
     def run_cli(self, *args):
         env = dict(os.environ, OPENWRT_CONFIG=self.config,
                    OPENWRT_RUNDIR=self.rundir, OPENWRT_LOGFILE=self.logfile,
-                   PYTHONIOENCODING="utf-8")
+                   PYTHONIOENCODING="utf-8", **self.sshd.env())
         proc = subprocess.run([sys.executable, support.OPENWRT_PY]
                               + list(args), capture_output=True, text=True,
                               env=env, timeout=120)
@@ -82,23 +87,65 @@ class SetupTestCase(unittest.TestCase):
         except OSError:
             return ""
 
-    def run_setup(self, cert=None, pwfile=None):
+    def hostkey(self, ktype="ssh-ed25519"):
+        for t, b64 in self.sshd.host_keys:
+            if t == ktype:
+                return ssh.fingerprint(base64.b64decode(b64))
+        raise KeyError(ktype)
+
+    def run_setup(self, cert=None, hostkey=None, pwfile=None, *extra):
         pwfile = pwfile or self.password_file()
         rc, out = self.run_cli("setup", DEVICE_UUID, pwfile,
-                               self.certs.a_sha if cert is None else cert)
+                               self.certs.a_sha if cert is None else cert,
+                               self.hostkey() if hostkey is None else hostkey,
+                               *extra)
         self.assertFalse(os.path.exists(pwfile), "password file not deleted")
+        leftovers = [n for n in os.listdir(self.rundir)
+                     if not n.endswith(".session")]
+        self.assertEqual(leftovers, [], "askpass/known_hosts left behind")
         return rc, out
+
+    def ssh_sessions(self):
+        return [c for c in self.sshd.calls if c["op"] == "run"]
 
     def assertError(self, code, rc, out):
         self.assertNotEqual(rc, 0)
         self.assertEqual(out.get("error"), code, out)
         self.assertEqual(sorted(out), ["error", "message"])
 
+    def assertNoRootPasswordSent(self):
+        self.assertEqual(self.sshd.askpass_runs, 0)
+        self.assertEqual(self.ssh_sessions(), [])
+
     def client(self, password, username="opnsense"):
         c = ubus.UbusClient("127.0.0.1", self.ap.port, self.certs.a_sha,
                             username, password)
         self.addCleanup(c.close)
         return c
+
+    # -- probe ------------------------------------------------------------
+
+    def test_probe_returns_certificate_and_host_keys(self):
+        rc, out = self.run_cli("probe", "127.0.0.1", str(self.ap.port), "22")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["sha256"], self.certs.a_sha)
+        self.assertIn("CN=OpenWrt", out["subject"])
+        self.assertEqual(out["ssh_port"], 22)
+        self.assertEqual(sorted((k["type"], k["sha256"])
+                                for k in out["ssh_hostkeys"]),
+                         sorted([("ssh-ed25519", self.hostkey()),
+                                 ("ssh-rsa", self.hostkey("ssh-rsa"))]))
+        for key in out["ssh_hostkeys"]:
+            self.assertRegex(key["sha256"], r"^SHA256:[A-Za-z0-9+/]{43}$")
+        (scan,) = [c for c in self.sshd.calls if c["op"] == "keyscan"]
+        self.assertEqual(scan["port"], 22)
+
+    def test_probe_without_ssh(self):
+        rc, out = self.run_cli("probe", "127.0.0.1", str(self.ap.port),
+                               "2222")
+        self.assertError("UNREACHABLE", rc, out)
+        rc, out = self.run_cli("probe", "127.0.0.1", str(self.ap.port), "0")
+        self.assertError("INVALID", rc, out)
 
     # -- setup ----------------------------------------------------------
 
@@ -108,38 +155,54 @@ class SetupTestCase(unittest.TestCase):
         self.assertEqual(out["status"], "ok")
         self.assertEqual(out["username"], "opnsense")
         self.assertEqual(out["cert_sha256"], self.certs.a_sha)
+        self.assertEqual(out["ssh_hostkey_sha256"], self.hostkey())
         self.assertEqual(out["board"]["model"], "GL.iNet GL-MT6000")
         self.assertRegex(out["password"], r"^[A-Za-z0-9]{32}$")
         self.assertEqual(list(out)[-1], "password")  # see setup.setup()
 
+        # the ssh invocation: confirmed key only, password auth via askpass
+        (session,) = self.ssh_sessions()
+        opts = session["options"]
+        self.assertEqual(opts["StrictHostKeyChecking"], "yes")
+        self.assertEqual(opts["GlobalKnownHostsFile"], "/dev/null")
+        self.assertEqual(opts["PubkeyAuthentication"], "no")
+        self.assertEqual(opts["NumberOfPasswordPrompts"], "1")
+        self.assertEqual(opts["HostKeyAlgorithms"], "ssh-ed25519")
+        self.assertIn(["-l", "root"], session["flags"])
+        self.assertEqual(session["command"], ["/bin/sh -s"])
+        self.assertEqual(session["env"]["SSH_ASKPASS_REQUIRE"], "force")
+        self.assertNotIn("DISPLAY", session["env"])
+        self.assertEqual(self.sshd.askpass_runs, 1)
+        self.assertFalse(os.path.exists(session["env"]["SSH_ASKPASS"]))
+        self.assertFalse(os.path.exists(opts["UserKnownHostsFile"]))
+
         # 3.1 the shipped ACL, readable by rpcd
         with open(setup.ACL_FILE, encoding="utf-8") as fh:
             self.assertEqual(self.ap.files[ACL_PATH], fh.read())
-        self.assertEqual(self.ap.file_modes[ACL_PATH], 0o644)
         # 3.2 one login section, read/write as lists, a $6$ hash
         (login,) = self.ap.login_sections()
         self.assertEqual(login["read"], ["opnsense"])
         self.assertEqual(login["write"], ["opnsense"])
         self.assertTrue(login["password"].startswith("$6$"))
-        self.assertNotIn(out["password"], json.dumps(self.ap.rpcd))
+        self.assertNotIn(out["password"], self.sshd.scripts[0])
         # 3.3 sysupgrade.conf keeps the ACL across upgrades
         self.assertEqual(self.ap.files["/etc/sysupgrade.conf"]
                          .splitlines().count(ACL_PATH), 1)
         self.assertTrue(self.ap.files["/etc/sysupgrade.conf"]
                         .startswith(fake_ap.SYSUPGRADE_CONF))
-        # 3.4 rpcd reloaded, root session gone
+        # 3.4 rpcd reloaded (the fake only loads logins on reload)
         self.assertEqual(self.ap.reloads, 1)
-        self.assertNotIn("root", [s["user"]
-                                  for s in self.ap.sessions.values()])
+        self.assertEqual(len(self.ap.login_sections(loaded=True)), 1)
+        # root never logged in over ubus
+        self.assertEqual([r for r in self.ap.requests
+                          if ROOT_PASSWORD.encode() in r], [])
         # 3.5/3.6 the returned password works for the stored record
         self.write_device(password=out["password"], cert=out["cert_sha256"])
         rc, board = self.run_cli("board", DEVICE_UUID)
         self.assertEqual(rc, 0, board)
-        # the ACL's "hostapd.*" covers per-interface objects
         self.assertEqual(self.client(out["password"])
                          .call("hostapd.phy0-ap0", "get_status")["channel"],
                          36)
-        # and nothing outside the ACL
         with self.assertRaises(errors.OpenWrtError) as ctx:
             self.client(out["password"]).call("file", "exec", {
                 "command": "/bin/sh", "params": ["-c", "id"]})
@@ -147,8 +210,21 @@ class SetupTestCase(unittest.TestCase):
 
         log = self.log()
         self.assertIn("device=Living room action=setup", log)
+        self.assertIn("hostkey=%s" % self.hostkey(), log)
         self.assertIn("result=ok", log)
         self.assertNotIn(out["password"], log)
+        self.assertNotIn("$6$", log)
+
+    def test_root_password_never_in_argv_or_environment(self):
+        self.assertEqual(self.run_setup()[0], 0)
+        self.assertTrue(self.sshd.calls)
+        for call in self.sshd.calls:
+            if call["op"] == "askpass":
+                continue
+            for arg in call.get("argv", []):
+                self.assertNotIn(ROOT_PASSWORD, arg)
+            for value in call.get("env", {}).values():
+                self.assertNotIn(ROOT_PASSWORD, value)
 
     def test_setup_twice_updates_the_same_login(self):
         rc, first = self.run_setup()
@@ -169,7 +245,7 @@ class SetupTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.code, errors.AUTH_FAILED)
 
     def test_setup_merges_duplicate_logins(self):
-        # e.g. left by the manual script with plain options
+        # e.g. left by the manual script
         for i, name in enumerate(("cfg05aaaa", "cfg06aaaa")):
             self.ap.rpcd[name] = {".anonymous": True, ".type": "login",
                                   ".name": name, ".index": 5 + i,
@@ -181,72 +257,127 @@ class SetupTestCase(unittest.TestCase):
         self.assertEqual(login[".name"], "cfg05aaaa")
         self.assertEqual(login["read"], ["opnsense"])
 
-    def test_root_login_section_untouched(self):
-        self.run_setup()
-        (root,) = self.ap.login_sections("root")
-        self.assertEqual(root, fake_ap.RPCD_CONFIG["cfg024ba1"])
-
-    def test_sysupgrade_conf_missing_or_without_newline(self):
-        del self.ap.files["/etc/sysupgrade.conf"]
-        self.assertEqual(self.run_setup()[0], 0)
-        self.assertEqual(self.ap.files["/etc/sysupgrade.conf"],
-                         ACL_PATH + "\n")
-        self.ap.files["/etc/sysupgrade.conf"] = "/etc/keep.me"
-        self.assertEqual(self.run_setup()[0], 0)
-        self.assertEqual(self.ap.files["/etc/sysupgrade.conf"],
-                         "/etc/keep.me\n" + ACL_PATH + "\n")
-
-    def test_reload_reply_lost_while_rpcd_restarts(self):
-        self.ap.reload_reply = "timeout"
-        rc, out = self.run_setup()
+    def test_other_ssh_port_and_rsa_key(self):
+        self.sshd.ssh_port = 2222
+        rc, out = self.run_setup(None, self.hostkey("ssh-rsa"), None, "2222")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.ap.reloads, 1)
+        (session,) = self.ssh_sessions()
+        self.assertIn(["-p", "2222"], session["flags"])
+        self.assertEqual(session["options"]["HostKeyAlgorithms"],
+                         "rsa-sha2-512,rsa-sha2-256")
+        rc, out = self.run_setup(None, None, None, "70000")
+        self.assertError("INVALID", rc, out)
 
-    def test_new_login_needs_the_reload(self):
-        # The fake only reads the rpcd config on reload: proves the reload
-        # happened before verification (and that verification is real).
-        self.assertEqual(self.ap.login_sections(loaded=True), [])
-        self.run_setup()
-        self.assertEqual(len(self.ap.login_sections(loaded=True)), 1)
+    # -- refusals: nothing reaches ssh -----------------------------------
+
+    def test_host_key_mismatch_sends_no_password(self):
+        other = ssh.fingerprint(base64.b64decode(
+            fake_ssh.make_key("ssh-ed25519")[1]))
+        rc, out = self.run_setup(hostkey=other)
+        self.assertError("HOSTKEY_CHANGED", rc, out)
+        self.assertNoRootPasswordSent()
+        self.assertEqual(self.ap.login_sections(), [])
+        self.assertIn("result=error:HOSTKEY_CHANGED", self.log())
+
+    def test_host_key_swapped_after_the_scan(self):
+        # The scan matches, then ssh meets another key: ssh itself refuses
+        # before authentication (StrictHostKeyChecking, one known key).
+        real = self.sshd.host_keys
+        original = self.sshd._keyscan
+
+        def swap(req):
+            resp = original(req)
+            self.sshd.host_keys = [fake_ssh.make_key("ssh-ed25519")]
+            return resp
+        self.sshd._keyscan = swap
+        rc, out = self.run_setup(hostkey=ssh.fingerprint(base64.b64decode(
+            dict(real)["ssh-ed25519"])))
+        self.assertError("HOSTKEY_CHANGED", rc, out)
+        self.assertNoRootPasswordSent()
+        self.assertEqual(len([c for c in self.sshd.calls
+                              if c["op"] == "hostkey"]), 1)
+
+    def test_setup_refuses_without_fingerprints(self):
+        for cert in ("", "none", "abc"):
+            rc, out = self.run_setup(cert=cert)
+            self.assertError("INVALID", rc, out)
+        for hostkey in ("", "none", "SHA256:short", "MD5:" + "a" * 43):
+            rc, out = self.run_setup(hostkey=hostkey)
+            self.assertError("INVALID", rc, out)
+        self.assertEqual(self.sshd.calls, [])
+        self.assertEqual(self.ap.requests, [])
+
+    def test_setup_refuses_mismatched_certificate(self):
+        rc, out = self.run_setup(cert=self.certs.b_sha)
+        self.assertError("CERT_CHANGED", rc, out)
+        self.assertNoRootPasswordSent()
+        self.assertEqual(self.ap.requests, [])
+        self.assertEqual(self.ap.login_sections(), [])
+        self.assertIn("result=error:CERT_CHANGED", self.log())
+
+    def test_wrong_root_password(self):
+        rc, out = self.run_setup(pwfile=self.password_file("not-it"))
+        self.assertError("AUTH_FAILED", rc, out)
+        self.assertNotIn("not-it", out["message"])
+        self.assertNotIn("not-it", self.log())
+        self.assertEqual(self.sshd.askpass_runs, 1)
+        self.assertEqual(self.sshd.scripts, [])
+        self.assertEqual(self.ap.login_sections(), [])
+        self.assertNotIn(ACL_PATH, self.ap.files)
+
+    def test_script_failure(self):
+        self.sshd.script_failure = (1, "uci: Invalid argument "
+                                       "$6$salt$hashvalue\n")
+        rc, out = self.run_setup()
+        self.assertError("UBUS_ERROR", rc, out)
+        self.assertIn("exit 1", out["message"])
+        self.assertNotIn("$6$", out["message"])
+
+    def test_unreachable_ssh(self):
+        self.sshd.ssh_port = 2222      # nothing answers on 22
+        rc, out = self.run_setup()
+        self.assertError("UNREACHABLE", rc, out)
+        self.assertNoRootPasswordSent()
 
     # -- the root password file ---------------------------------------
 
     def test_password_file_deleted_before_connecting(self):
         pwfile = self.password_file()
         seen = []
-        self.ap.on_login = lambda user: seen.append(
-            (user, os.path.exists(pwfile)))
+        self.ap.on_login = lambda user: seen.append(os.path.exists(pwfile))
         self.assertEqual(self.run_setup(pwfile=pwfile)[0], 0)
-        self.assertIn(("root", False), seen)
-        self.assertNotIn(True, [exists for _, exists in seen])
+        self.assertEqual(seen and set(seen), {False})
 
     def test_password_file_outside_rundir_refused(self):
         outside = self.password_file(directory=self.dir)
         rc, out = self.run_cli("setup", DEVICE_UUID, outside,
-                               self.certs.a_sha)
+                               self.certs.a_sha, self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertTrue(os.path.exists(outside), "must not touch it")
         sneaky = os.path.join(self.rundir, "..", os.path.basename(outside))
         rc, out = self.run_cli("setup", DEVICE_UUID, sneaky,
-                               self.certs.a_sha)
+                               self.certs.a_sha, self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertTrue(os.path.exists(outside))
         rc, out = self.run_cli("setup", DEVICE_UUID, "relative-file",
-                               self.certs.a_sha)
+                               self.certs.a_sha, self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertEqual(self.ap.requests, [])
+        self.assertEqual(self.sshd.calls, [])
 
     @unittest.skipUnless(os.name == "posix", "POSIX modes and symlinks")
     def test_password_file_mode_and_symlink_refused(self):
         pwfile = self.password_file()
         os.chmod(pwfile, 0o644)
-        rc, out = self.run_cli("setup", DEVICE_UUID, pwfile, self.certs.a_sha)
+        rc, out = self.run_cli("setup", DEVICE_UUID, pwfile, self.certs.a_sha,
+                               self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertFalse(os.path.exists(pwfile), "deleted even if refused")
         target = self.password_file(directory=self.dir)
         link = os.path.join(self.rundir, "link")
         os.symlink(target, link)
-        rc, out = self.run_cli("setup", DEVICE_UUID, link, self.certs.a_sha)
+        rc, out = self.run_cli("setup", DEVICE_UUID, link, self.certs.a_sha,
+                               self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertTrue(os.path.exists(target))
         self.assertEqual(self.ap.requests, [])
@@ -256,39 +387,9 @@ class SetupTestCase(unittest.TestCase):
         self.assertError("INVALID", rc, out)
         pwfile = self.password_file()
         rc, out = self.run_cli("setup", "99999999-9999-4999-8999-999999999999",
-                               pwfile, self.certs.a_sha)
+                               pwfile, self.certs.a_sha, self.hostkey())
         self.assertError("INVALID", rc, out)
         self.assertFalse(os.path.exists(pwfile))
-
-    # -- pinning ----------------------------------------------------------
-
-    def test_setup_refuses_without_fingerprint(self):
-        for cert in ("", "none", "abc"):
-            rc, out = self.run_setup(cert=cert)
-            self.assertError("INVALID", rc, out)
-        self.assertEqual(self.ap.requests, [])
-
-    def test_setup_refuses_mismatched_fingerprint(self):
-        rc, out = self.run_setup(cert=self.certs.b_sha)
-        self.assertError("CERT_CHANGED", rc, out)
-        # TLS failed before any HTTP request: the root password never left
-        self.assertEqual(self.ap.requests, [])
-        self.assertEqual(self.ap.login_sections(), [])
-        self.assertIn("result=error:CERT_CHANGED", self.log())
-
-    def test_wrong_root_password(self):
-        rc, out = self.run_setup(pwfile=self.password_file("not-it"))
-        self.assertError("AUTH_FAILED", rc, out)
-        self.assertNotIn("not-it", out["message"])
-        self.assertEqual(self.ap.login_sections(), [])
-        self.assertNotIn(ACL_PATH, self.ap.files)
-
-    def test_root_password_only_in_the_login_request(self):
-        self.run_setup()
-        carrying = [r for r in self.ap.requests
-                    if ROOT_PASSWORD.encode() in r]
-        self.assertEqual(len(carrying), 1)
-        self.assertIn(b'"login"', carrying[0])
 
     # -- trust-cert ---------------------------------------------------------
 
@@ -316,6 +417,56 @@ class SetupTestCase(unittest.TestCase):
 
 
 class SetupUnitTestCase(unittest.TestCase):
+
+    def test_hostkey_fingerprint_matches_ssh_keygen(self):
+        keygen = shutil.which("ssh-keygen")
+        if keygen is None:
+            self.skipTest("ssh-keygen not installed")
+        tmp = tempfile.mkdtemp(prefix="openwrt-keys-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for ktype in ("ed25519", "ecdsa", "rsa"):
+            key = os.path.join(tmp, ktype)
+            subprocess.run([keygen, "-q", "-t", ktype, "-N", "", "-f", key],
+                           check=True, capture_output=True)
+            with open(key + ".pub", encoding="ascii") as fh:
+                pub = fh.read()
+            want = subprocess.run([keygen, "-l", "-E", "sha256", "-f",
+                                   key + ".pub"], check=True,
+                                  capture_output=True,
+                                  text=True).stdout.split()[1]
+            (parsed,) = ssh.parse_keys("host " + pub)
+            self.assertEqual(parsed["sha256"], want)
+
+    def test_parse_keys_skips_bad_lines(self):
+        ktype, b64 = fake_ssh.make_key("ssh-ed25519")
+        _, rsa = fake_ssh.make_key("ssh-rsa")
+        text = "\n".join([
+            "# host:22 SSH-2.0-dropbear",
+            "host ssh-ed25519 " + b64,
+            "host ssh-ed25519 " + b64,          # duplicate
+            "host ssh-ed25519 " + rsa,          # blob of another type
+            "host ssh-dss " + b64,              # unsupported type
+            "host ssh-rsa not-base64!",
+            "garbage"])
+        keys = ssh.parse_keys(text)
+        self.assertEqual([(k["type"], k["key"]) for k in keys],
+                         [(ktype, b64)])
+
+    def test_build_script(self):
+        digest = setup.hash_password("abc")
+        acl = setup.load_acl()
+        script = setup.build_script(acl, digest)
+        self.assertIn("HASH='%s'\n" % digest, script)
+        self.assertIn("<<'OPNSENSE_ACL_EOF'\n" + acl + "OPNSENSE_ACL_EOF\n",
+                      script)
+        self.assertNotIn("@", script.replace(acl, ""))
+        self.assertTrue(script.endswith(
+            'echo "OPENWRT-SETUP-OK login=$LOGIN sysupgrade=$SYSUPGRADE"\n'))
+        for bad in ("", "$1$abc$def", digest + "'; reboot; '"):
+            with self.assertRaises(errors.OpenWrtError):
+                setup.build_script(acl, bad)
+        with self.assertRaises(errors.OpenWrtError):
+            setup.build_script("x\nOPNSENSE_ACL_EOF\n", digest)
 
     def test_hash_password_is_sha512_crypt(self):
         digest = setup.hash_password("abc")
