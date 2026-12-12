@@ -832,3 +832,48 @@ FakeAP._network_wireless_status = _wireless_any
 FakeAP._hostapd_phy0_ap0_get_clients = _clients_any("phy0-ap0")
 FakeAP._hostapd_phy1_ap0_get_clients = _clients_any("phy1-ap0")
 # -- end of integration --
+
+
+# -- clients (issue #7) --
+# Rich client data, shaped like OpenWrt 25.12.6. Per-instance attributes:
+#   ap.host_clients  {ifname: {mac: hostapd record}}  replaces get_clients
+#   ap.assoc         {ifname: [iwinfo assoclist entry]}  (default: empty list)
+# Without host_clients the handlers from the blocks above answer unchanged.
+def _wrap_get_clients(ifname, previous):
+    def handler(self, token, args):
+        table = getattr(self, "host_clients", None)
+        if table is None:
+            return previous(self, token, args)
+        return 0, {"freq": 5180, "clients": copy.deepcopy(table.get(ifname, {}))}
+    return handler
+
+
+def _iwinfo_assoclist(self, _token, args):
+    table = getattr(self, "assoc", None) or {}
+    return 0, {"results": copy.deepcopy(table.get(args.get("device"), []))}
+
+
+def host_record(rx_bytes, tx_bytes, signal=-62):
+    return {"auth": True, "assoc": True, "authorized": True,
+            "bytes": {"rx": rx_bytes, "tx": tx_bytes}, "signal": signal,
+            "rate": {"rx": 600000, "tx": 78000000}}
+
+
+def assoc_record(mac, signal=-59, connected=235, tx_rate=270800,
+                 rx_rate=6000, mhz=40, he=True, vht=False, ht=False):
+    return {"mac": mac, "signal": signal, "signal_avg": signal, "noise": -92,
+            "inactive": 20300, "connected_time": connected, "thr": 239144,
+            "authorized": True,
+            "rx": {"packets": 10, "bytes": 1000, "ht": False, "vht": False,
+                   "he": False, "eht": False, "mhz": mhz, "rate": rx_rate},
+            "tx": {"failed": 0, "retries": 0, "packets": 10, "bytes": 1000,
+                   "ht": ht, "vht": vht, "he": he, "eht": False, "mhz": mhz,
+                   "rate": tx_rate}}
+
+
+FakeAP._hostapd_phy0_ap0_get_clients = _wrap_get_clients(
+    "phy0-ap0", FakeAP._hostapd_phy0_ap0_get_clients)
+FakeAP._hostapd_phy1_ap0_get_clients = _wrap_get_clients(
+    "phy1-ap0", FakeAP._hostapd_phy1_ap0_get_clients)
+FakeAP._iwinfo_assoclist = _iwinfo_assoclist
+# -- end of clients --
