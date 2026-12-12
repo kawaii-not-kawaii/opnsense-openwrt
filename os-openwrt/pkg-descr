@@ -1,0 +1,11 @@
+Manage OpenWrt access points from OPNsense: list devices, view live
+wireless status and connected clients, and change radio, network and
+system settings with automatic rollback. Talks to each access point over
+HTTPS (ubus JSON-RPC) with a pinned certificate and a restricted account.
+
+Plugin Changelog
+================
+
+0.1
+
+* Plugin skeleton: device list, placeholder device page
