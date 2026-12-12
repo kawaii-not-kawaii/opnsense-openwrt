@@ -107,15 +107,6 @@ class DeviceController extends ApiControllerBase
     }
 
     private function saveWireless($action, $uuid, $section)
-    // -- system (issues #11, #12) --
-    /**
-     * Run one POST-only configd action on a device and return its JSON.
-     * @param string $uuid device id
-     * @param string $action configd action name
-     * @param array $extra further parameters
-     * @param int $timeout seconds to wait for the backend
-     */
-    private function runSystem($uuid, $action, $extra, $timeout)
     {
         if (!$this->request->isPost()) {
             return ['error' => 'INVALID', 'message' => 'POST required'];
@@ -173,6 +164,23 @@ class DeviceController extends ApiControllerBase
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
     }
     // -- end of wireless --
+
+    // -- system (issues #11, #12) --
+    /**
+     * Run one POST-only configd action on a device and return its JSON.
+     * @param string $uuid device id
+     * @param string $action configd action name
+     * @param array $extra further parameters
+     * @param int $timeout seconds to wait for the backend
+     */
+    private function runSystem($uuid, $action, $extra, $timeout)
+    {
+        if (!$this->request->isPost()) {
+            return ['error' => 'INVALID', 'message' => 'POST required'];
+        }
+        if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
+            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+        }
         $result = json_decode(
             trim((string)(new Backend())->configdpRun('openwrt ' . $action, array_merge([$uuid], $extra), false, $timeout)),
             true
