@@ -17,7 +17,7 @@ mkdir -p /usr/share/rpcd/acl.d
 cat > "$ACL" <<'EOF'
 {
   "opnsense": {
-    "description": "OPNsense os-openwrt plugin v2",
+    "description": "OPNsense os-openwrt plugin v3",
     "read": {
       "ubus": {
         "session": ["access"],
@@ -25,6 +25,7 @@ cat > "$ACL" <<'EOF'
         "iwinfo": ["devices", "info", "assoclist", "freqlist", "txpowerlist", "countrylist"],
         "hostapd.*": ["get_clients", "get_status"],
         "network.wireless": ["status"],
+        "luci-rpc": ["getWirelessDevices"],
         "rpc-sys": ["packagelist"],
         "uci": ["get", "changes"],
         "file": ["read"]
@@ -35,10 +36,11 @@ cat > "$ACL" <<'EOF'
     "write": {
       "ubus": {
         "uci": ["set", "delete", "revert", "apply", "confirm", "rollback"],
-        "network.wireless": ["up", "down"],
-        "system": ["reboot"]
+        "system": ["reboot"],
+        "file": ["exec"]
       },
-      "uci": ["wireless", "system"]
+      "uci": ["wireless", "system"],
+      "file": { "/sbin/wifi": ["exec"] }
     }
   }
 }

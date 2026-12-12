@@ -9,6 +9,8 @@ rpcd session.c:
   {"error": {"code": -32002, "message": "Access denied"}};
 - an unknown object gives -32000 "Object not found" (checked first);
 - a call that ran gives "result": [status] or [status, {data}];
+- uhttpd adds "ubus_rpc_session" to the arguments of every call; handlers
+  see it (ap.calls() still returns the arguments the client sent);
 - session login with a wrong password gives "result": [6]
   (UBUS_STATUS_PERMISSION_DENIED); rpcd's uci plugin answers [6] for a
   config outside the session's "uci" ACL.
@@ -350,8 +352,10 @@ class FakeAP:
                           .replace(".", "_").replace("-", "_"), None)
         if handler is None:
             return self._result(rid, 0)
+        args = dict(args) if isinstance(args, dict) else {}
+        args["ubus_rpc_session"] = token    # uhttpd ubus.c uh_ubus_call
         try:
-            status, data = handler(token, args or {})
+            status, data = handler(token, args)
         except _RpcError as exc:
             return self._error(rid, exc.code, exc.message)
         return self._result(rid, status, data)
@@ -660,6 +664,7 @@ class FakeAP:
 
 # The shipped ACL (SPEC 4.4) lets the login read these.
 OPNSENSE_ACL["ubus"]["network.wireless"] = ["status"]
+OPNSENSE_ACL["ubus"]["luci-rpc"] = ["getWirelessDevices"]
 OPNSENSE_ACL["ubus"]["hostapd.*"] = ["get_clients", "get_status"]
 
 WIRELESS_STATUS = {
@@ -1296,10 +1301,90 @@ FakeAP._iwinfo_info = _w_info
 # -- end of wireless --
 # -- system (issues #11, #12) --
 # The login used by the System tab tests: the apply ACL plus the write calls
-# of SPEC 4.4 for reboot and Wi-Fi restart. system.reboot and
-# network.wireless up/down answer status 0 and change nothing; tests read
-# ap.calls("system", "reboot") and ap.calls("network.wireless", "down"/"up").
+# of SPEC 4.4 for reboot and Wi-Fi restart. system.reboot answers status 0
+# and changes nothing; tests read ap.calls("system", "reboot") and
+# ap.wifi_runs (file exec of /sbin/wifi, see the netifd 25.12 block).
 SYSTEM_ACL = copy.deepcopy(APPLY_ACL)
 SYSTEM_ACL["ubus"]["system"] = ["board", "info", "reboot"]
-SYSTEM_ACL["ubus"]["network.wireless"] = ["status", "up", "down"]
+SYSTEM_ACL["ubus"]["file"] = ["read", "exec"]
+SYSTEM_ACL["file"]["/sbin/wifi"] = ["exec"]
 # -- end of system --
+# -- netifd on OpenWrt 25.12 (issue #33) --
+# network.wireless is a ucode object there: status/up/down declare only
+# "device" and reject any other argument with status 2 (INVALID_ARGUMENT),
+# the "ubus_rpc_session" uhttpd adds included, so over HTTPS they always
+# fail. ap.netifd = "legacy" restores the lenient C object of older netifd.
+# luci-rpc getWirelessDevices answers the same per-radio data plus iwinfo
+# (from ap.iwinfo / STATUS_IWINFO) and, like the real one, each
+# interface's Wi-Fi key. file exec of /sbin/wifi records its params in
+# ap.wifi_runs and exits with ap.wifi_exit (default 0). The exec ACL check
+# is rpcd's: the bare path, else "path arg1 arg2 ...".
+WIFI_COMMAND = "/sbin/wifi"
+OBJECTS["luci-rpc"] = ["getBoardJSON", "getHostHints", "getNetworkDevices",
+                       "getWirelessDevices"]
+_lenient_wireless_status = FakeAP._network_wireless_status
+
+
+def _netifd_rejects(self, args):
+    if getattr(self, "netifd", "ucode") == "legacy":
+        return False
+    return bool(set(args) - {"device"})
+
+
+def _nw_status(self, token, args):
+    if _netifd_rejects(self, args):
+        return 2, None
+    return _lenient_wireless_status(self, token, args)
+
+
+def _nw_updown(self, _token, args):
+    return (2, None) if _netifd_rejects(self, args) else (0, None)
+
+
+def _luci_rpc_wireless(self, token, _args):
+    _status, data = _lenient_wireless_status(self, token, {})
+    iwinfo = getattr(self, "iwinfo", None) or STATUS_IWINFO
+    for radio in data.values():
+        first = None
+        for iface in radio.get("interfaces") or []:
+            conf = iface.setdefault("config", {})
+            if conf.get("mode", "ap") == "ap":
+                conf.setdefault("key", WIFI_KEY)
+            iface.setdefault("vlans", [])
+            iface.setdefault("stations", [])
+            info = iwinfo.get(iface.get("ifname"))
+            if info is not None:
+                iface["iwinfo"] = copy.deepcopy(info)
+                first = first or info
+        if first is not None:
+            radio["iwinfo"] = copy.deepcopy(first)
+    return 0, data
+
+
+_rpcd_file_exec = FakeAP._file_exec
+
+
+def _x_file_exec(self, token, args):
+    command, params = args.get("command"), args.get("params")
+    allowed = self._file_allowed(token, command, "exec")
+    if not allowed and isinstance(params, list):
+        cmdstr = " ".join([command or ""] + [p for p in params
+                                             if isinstance(p, str)])
+        allowed = self._file_allowed(token, cmdstr, "exec")
+    if not allowed:
+        return 6, None
+    if command != WIFI_COMMAND:
+        return _rpcd_file_exec(self, token, args)
+    with self.lock:
+        if not hasattr(self, "wifi_runs"):
+            self.wifi_runs = []
+        self.wifi_runs.append(list(params or []))
+    return 0, {"code": getattr(self, "wifi_exit", 0)}
+
+
+FakeAP._network_wireless_status = _nw_status
+FakeAP._network_wireless_up = _nw_updown
+FakeAP._network_wireless_down = _nw_updown
+FakeAP._luci_rpc_getWirelessDevices = _luci_rpc_wireless
+FakeAP._file_exec = _x_file_exec
+# -- end of netifd 25.12 --

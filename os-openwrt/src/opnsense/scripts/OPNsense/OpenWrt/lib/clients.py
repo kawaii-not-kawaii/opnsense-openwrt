@@ -24,6 +24,7 @@ import subprocess
 import time
 
 from .errors import ACL_DENIED, UBUS_ERROR, OpenWrtError
+from .ubus import wireless_status
 
 CONFIGCTL = "/usr/local/sbin/configctl"
 CONFIGCTL_TIMEOUT = 5.0
@@ -205,7 +206,7 @@ def _band_from_freq(freq):
 
 def ap_interfaces(client):
     """[{"ifname", "ssid", "radio", "band"}] for every AP interface."""
-    live = _optional(client, "network.wireless", "status")
+    live = wireless_status(client)
     live = live if isinstance(live, dict) else {}
     devices, ifaces = _sections(_optional(client, "uci", "get",
                                           {"config": "wireless"}))

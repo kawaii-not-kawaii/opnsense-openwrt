@@ -123,6 +123,26 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(d[U_DENIED]["status"], "online")
         self.assertIsNone(d[U_DENIED]["clients"])
 
+    def test_clients_through_fallback_and_legacy_netifd(self):
+        new = self.ap()             # OpenWrt 25.12 netifd
+        old = self.ap()
+        old.netifd = "legacy"
+        d = self.run_overview([self.dev(U_ONLINE, new, "New"),
+                               self.dev(U_DOWN, old, "Old")])["devices"]
+        self.assertEqual(d[U_ONLINE]["clients"], 3)
+        self.assertEqual(d[U_DOWN]["clients"], 3)
+        self.assertEqual(len(new.calls("luci-rpc", "getWirelessDevices")), 1)
+        self.assertEqual(old.calls("luci-rpc", "getWirelessDevices"), [])
+        self.assertNotIn(fake_ap.WIFI_KEY, json.dumps(d))
+
+    def test_v2_acl_on_25_12_gives_unknown_clients(self):
+        acl = copy.deepcopy(fake_ap.OPNSENSE_ACL)
+        del acl["ubus"]["luci-rpc"]
+        ap = self.ap(users={"opnsense": {"password": PASSWORD, "acl": acl}})
+        d = self.run_overview([self.dev(U_DENIED, ap, "Old ACL")])["devices"]
+        self.assertEqual(d[U_DENIED]["status"], "online")
+        self.assertIsNone(d[U_DENIED]["clients"])
+
     def test_zero_clients_is_zero(self):
         ap = self.ap()
         ap.stations = {}

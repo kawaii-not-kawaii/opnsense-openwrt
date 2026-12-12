@@ -177,6 +177,19 @@ class GetWirelessTest(WirelessTestCase):
         self.assertEqual(r1["choices"]["htmodes"][-1], "HE160")
 
 
+    def test_fallback_and_legacy_netifd_agree(self):
+        out = self.collect()        # OpenWrt 25.12: through luci-rpc
+        self.assertEqual(len(self.ap.calls("luci-rpc",
+                                           "getWirelessDevices")), 1)
+        self.assertEqual([r["ifname"] for r in out["radios"]],
+                         ["phy0-ap0", "phy1-ap0"])
+        self.assertNoLeak(json.dumps(out))
+        self.ap.requests.clear()
+        self.ap.netifd = "legacy"
+        self.assertEqual(self.collect(), out)
+        self.assertEqual(self.ap.calls("luci-rpc", "getWirelessDevices"), [])
+
+
 class SetRadioTest(WirelessTestCase):
 
     def test_invalid_values_refused_before_any_write(self):

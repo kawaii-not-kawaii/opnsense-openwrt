@@ -114,6 +114,7 @@ The plugin logs in as a restricted rpcd user whose ACL (`/usr/share/rpcd/acl.d/o
         "iwinfo": ["devices", "info", "assoclist", "freqlist", "txpowerlist", "countrylist"],
         "hostapd.*": ["get_clients", "get_status"],
         "network.wireless": ["status"],
+        "luci-rpc": ["getWirelessDevices"],
         "rpc-sys": ["packagelist"],
         "uci": ["get", "changes"],
         "file": ["read"]
@@ -124,16 +125,19 @@ The plugin logs in as a restricted rpcd user whose ACL (`/usr/share/rpcd/acl.d/o
     "write": {
       "ubus": {
         "uci": ["set", "delete", "revert", "apply", "confirm", "rollback"],
-        "network.wireless": ["up", "down"],
-        "system": ["reboot"]
+        "system": ["reboot"],
+        "file": ["exec"]
       },
-      "uci": ["wireless", "system"]
+      "uci": ["wireless", "system"],
+      "file": { "/sbin/wifi": ["exec"] }
     }
   }
 }
 ```
 
-The ACL file carries a version (`"description": "... v1"`); setup always writes the shipped file, so a newer package replaces it on the next setup. rpcd matches ACL objects and methods with `fnmatch()` (rpcd `session.c`, `uh_foreach_matching_acl`), so `hostapd.*` covers every `hostapd.<ifname>` object.
+The ACL file carries a version (`"description": "... v3"`); setup always writes the shipped file, so a newer package replaces it on the next setup, and a login set up with an older version gets `ACL_DENIED` for the calls it lacks ("run setup again"). rpcd matches ACL objects and methods with `fnmatch()` (rpcd `session.c`, `uh_foreach_matching_acl`), so `hostapd.*` covers every `hostapd.<ifname>` object.
+
+Wireless state is read with `network.wireless status`. On OpenWrt 25.12 netifd's `network.wireless` is a ucode object that rejects arguments it does not declare, and uhttpd adds `ubus_rpc_session` to every call over HTTPS, so the call fails with ubus status 2 (`INVALID_ARGUMENT`); the backend then asks `luci-rpc getWirelessDevices`, which answers the same per-radio shape (plus iwinfo data) and accepts the extra argument. Older netifd answers the first call. Both answers include each interface's Wi-Fi `key`; fields are copied by name, so it never reaches the output. The same ucode restriction rules out `network.wireless up`/`down`, so Restart Wi-Fi (§7.3) runs `/sbin/wifi` through rpcd `file exec`. rpcd checks exec as `session access` on scope `file`, object = the canonical command path, function `exec` (`file.c`, `rpc_file_exec_run`), and grants a scope's entries from the `read` or `write` table alike when the login holds that permission for the group (`session.c`, `rpc_login_setup_acl_file`); the entry lives under `write` because running it changes state, as in LuCI's own ACLs.
 
 ## 5. Adding a device (setup)
 
@@ -194,7 +198,7 @@ All values are read live from `uci get` and validated against the AP's own lists
 | Transmit power | `txpower` | empty (driver default) or a dBm value from `iwinfo txpowerlist` |
 | Country | `country` | codes from `iwinfo countrylist` |
 
-The radio's `iwinfo` device is found through `network.wireless status` (section → ifname); a radio with no interface up shows its UCI values and an empty choice list with a note.
+The radio's `iwinfo` device is found through the wireless state of §4.4 (`network.wireless status`, or `luci-rpc getWirelessDevices` on 25.12; section → ifname); a radio with no interface up shows its UCI values and an empty choice list with a note.
 
 ### 7.2 Networks (`wifi-iface` sections with `mode=ap`)
 
@@ -217,7 +221,7 @@ Validation (§7.1, §7.2): only the fields sent are considered; a value equal to
 
 - Hostname: `system.@system[0].hostname`, RFC 1123 label. Uses §6.
 - Reboot: `system reboot`, after a confirmation dialog. Logged.
-- Restart Wi-Fi: `network.wireless down` then `up`, after a confirmation dialog. Logged.
+- Restart Wi-Fi: rpcd `file exec` of `/sbin/wifi` with no arguments, after a confirmation dialog. Logged. OpenWrt's `/sbin/wifi` treats no argument like `up`: `network.wireless down`, `network reload`, `network.wireless up`, a full restart in one call run from the AP's shell, where the ucode object accepts it (§4.4). (`wifi reload` only runs `network reload`, which is no restart.) A non-zero exit code is `UBUS_ERROR`. The AP is reached over its wired address, so the call returns while the radios restart; it gets the usual timeouts, like Reboot.
 
 ## 8. Connected clients
 
@@ -301,12 +305,12 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 - The rpcd password is random, per AP, stored only in `config.xml` (and so in the router's config backups, like other OPNsense secrets).
 - Certificates are pinned; there is no "ignore certificate" option.
 - The one SSH login (setup) trusts only the host key the user confirmed; there is no "accept any host key" option, and the password goes to ssh only through `SSH_ASKPASS` (§5).
-- The AP ACL grants no shell access beyond reading one feed list file, and no access to configs other than `wireless` and `system`.
+- The AP ACL grants no shell and no file access beyond reading one feed list file and running exactly one program, `/sbin/wifi` (Restart Wi-Fi, §7.3), and no access to configs other than `wireless` and `system`. The plugin sends no arguments; the ACL allows any (rpcd checks the bare path first), and `/sbin/wifi`'s subcommands only restart, reload or report the radios, or add sections for radios missing from `wireless` (`wifi config`). rpcd runs it without a shell.
 - The API is reachable only with the `page-services-openwrt` privilege.
 
 ## 14. Testing
 
-1. **Unit tests** (`python3 -m unittest`, stdlib only) against `tests/fake_ap.py`, an HTTPS server that imitates rpcd: session login and expiry, ACL denials, `uci` staging, apply/confirm/rollback timing, `iwinfo` and `hostapd` data, a switched certificate, an unreachable host. Required cases: pinning failure, expired session re-login, rollback path, password never in logs, only changed options sent.
+1. **Unit tests** (`python3 -m unittest`, stdlib only) against `tests/fake_ap.py`, an HTTPS server that imitates rpcd: session login and expiry, ACL denials, `uci` staging, apply/confirm/rollback timing, `iwinfo` and `hostapd` data, a 25.12-style `network.wireless` that rejects the `ubus_rpc_session` argument (and a lenient one), `luci-rpc getWirelessDevices`, `file exec` of `/sbin/wifi`, a switched certificate, an unreachable host. Required cases: pinning failure, expired session re-login, rollback path, password never in logs, only changed options sent.
 2. **VM end-to-end**: `tests/vm_e2e.sh` against an OpenWrt x86-64 VM (same release as the APs): setup, read-only calls, a change to `system.hostname` with confirm, a change that is forced to roll back (firewall rule dropping the router during apply; `tests/vm_e2e_apply.sh` with `tests/vm_block.sh`), update check. No Wi-Fi hardware: radio settings are checked through `uci` only.
 3. **Real AP**: read-only first (overview, clients), then one transmit power change with confirm; the AP's own LuCI must show the same values.
 

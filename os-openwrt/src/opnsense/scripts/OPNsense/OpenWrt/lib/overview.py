@@ -80,7 +80,8 @@ def update_summary(entry):
 
 
 def wireless_interfaces(status):
-    """AP interface names from a "network.wireless status" answer."""
+    """AP interface names from a "network.wireless status" answer (or
+    luci-rpc getWirelessDevices, same shape)."""
     names = []
     if not isinstance(status, dict):
         return names
@@ -105,7 +106,10 @@ def count_clients(client, deadline):
     covers wireless) leaves the count unknown instead of failing the row.
     """
     try:
-        names = wireless_interfaces(client.call("network.wireless", "status"))
+        status = ubus.wireless_status(client)
+        if status is None:
+            return None
+        names = wireless_interfaces(status)
         total = 0
         for ifname in names:
             if time.monotonic() > deadline:

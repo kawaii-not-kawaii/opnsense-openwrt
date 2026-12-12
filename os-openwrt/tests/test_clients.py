@@ -205,6 +205,18 @@ class ClientsCliTest(CliTestCase):
         _, by = self.clients()
         self.assertEqual(len(by), 3)
 
+    def test_fallback_and_legacy_netifd_agree(self):
+        out, by = self.clients()    # OpenWrt 25.12: through luci-rpc
+        self.assertEqual(set(by), {M1, M2, M3})
+        self.assertEqual(len(self.ap.calls("luci-rpc",
+                                           "getWirelessDevices")), 1)
+        self.assertNotIn(fake_ap.WIFI_KEY, json.dumps(out))
+        self.ap.requests.clear()
+        self.ap.netifd = "legacy"
+        _, legacy = self.clients()
+        self.assertEqual(self.ap.calls("luci-rpc", "getWirelessDevices"), [])
+        self.assertEqual(legacy, by)
+
     def test_disabled_device(self):
         self.assertError("INVALID", "clients",
                          "0a0b0c0d-1111-4222-8333-444455556666")

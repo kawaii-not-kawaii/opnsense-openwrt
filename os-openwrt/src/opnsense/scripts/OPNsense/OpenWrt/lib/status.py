@@ -1,13 +1,15 @@
 """Device status for the Overview tab (SPEC sections 11 and 12).
 
 Joins `system board`, `system info`, the `wireless` UCI config,
-`network.wireless status`, `iwinfo info` and `hostapd.<ifname> get_clients`
+`network.wireless status` (or its luci-rpc stand-in, ubus.wireless_status),
+`iwinfo info` and `hostapd.<ifname> get_clients`
 into one JSON-ready dict. Fields are copied by name from the UCI sections,
 never wholesale, so the Wi-Fi password ("key") and other secrets cannot
 reach the output.
 """
 
 from .errors import ACL_DENIED, UBUS_ERROR, OpenWrtError
+from .ubus import wireless_status
 
 LOAD_SCALE = 65536.0
 _HWMODE_BAND = {"11g": "2g", "11b": "2g", "11a": "5g"}
@@ -83,7 +85,7 @@ def collect(client):
     info = client.call("system", "info")
     devices, ifaces = _sections(client.call("uci", "get",
                                             {"config": "wireless"}))
-    live = _optional(client, "network.wireless", "status")
+    live = wireless_status(client)
     live = live if isinstance(live, dict) else {}
 
     counts = {}

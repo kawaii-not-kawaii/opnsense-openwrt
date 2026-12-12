@@ -96,6 +96,20 @@ class StatusTest(CliTestCase):
         for stdout, stderr in self.outputs:
             self.assertNotIn(WIFI_KEY, stdout + stderr)
 
+    def test_fallback_and_legacy_netifd_agree(self):
+        out = self.status()     # OpenWrt 25.12: through luci-rpc
+        self.assertEqual(len(self.ap.calls("luci-rpc",
+                                           "getWirelessDevices")), 1)
+        self.assertEqual([r["clients"] for r in out["radios"]], [1, 2])
+        self.assertTrue(all(r["up"] for r in out["radios"]))
+        self.ap.requests.clear()
+        self.ap.netifd = "legacy"
+        legacy = self.status()
+        self.assertEqual(self.ap.calls("luci-rpc", "getWirelessDevices"), [])
+        for data in (out, legacy):
+            data["system"].pop("uptime_s")
+        self.assertEqual(legacy, out)
+
     def test_unreachable(self):
         self.write_device(port=fake_ap_closed_port())
         self.assertError("UNREACHABLE", "status", DEVICE_UUID)
