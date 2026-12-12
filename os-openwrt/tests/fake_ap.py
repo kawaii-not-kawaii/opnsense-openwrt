@@ -653,6 +653,101 @@ class FakeAP:
         return 0, {"value": values[section][option]}
 
 
+# -- status (issue #6) --
+# Data shaped like an OpenWrt 25.12.6 AP. Tests replace the wireless UCI
+# with mock.patch.dict(UCI, {"wireless": ...}) and set attributes on the
+# FakeAP (wireless_status, iwinfo, hostapd) to change what it answers.
+WIFI_KEY = "wifi-key-not-for-logs"
+STATUS_UCI_WIRELESS = {
+    "radio0": {".type": "wifi-device", ".name": "radio0", ".index": 0,
+               "type": "mac80211", "band": "2g", "channel": "6",
+               "htmode": "HE20", "country": "JP", "disabled": "0"},
+    "radio1": {".type": "wifi-device", ".name": "radio1", ".index": 1,
+               "type": "mac80211", "band": "5g", "channel": "auto",
+               "htmode": "HE80", "country": "JP", "disabled": "0",
+               "txpower": "20"},
+    "default_radio0": {".type": "wifi-iface", ".name": "default_radio0",
+                       ".index": 2, "device": "radio0", "mode": "ap",
+                       "ssid": "Home", "encryption": "psk2",
+                       "key": WIFI_KEY, "hidden": "0", "network": "lan"},
+    "default_radio1": {".type": "wifi-iface", ".name": "default_radio1",
+                       ".index": 3, "device": "radio1", "mode": "ap",
+                       "ssid": "Home-5G", "encryption": "psk2",
+                       "key": WIFI_KEY, "hidden": "1", "network": "lan"},
+    "guest_radio1": {".type": "wifi-iface", ".name": "guest_radio1",
+                     ".index": 4, "device": "radio1", "mode": "ap",
+                     "ssid": "Guest", "encryption": "none", "hidden": "0",
+                     "network": "guest", "disabled": "1"},
+}
+STATUS_NETWORK_WIRELESS = {
+    "radio0": {"up": True, "pending": False, "autostart": True,
+               "disabled": False, "config": {"band": "2g"},
+               "interfaces": [{"section": "default_radio0",
+                               "ifname": "phy0-ap0",
+                               "config": {"ssid": "Home"}}]},
+    "radio1": {"up": True, "pending": False, "autostart": True,
+               "disabled": False, "config": {"band": "5g"},
+               "interfaces": [{"section": "default_radio1",
+                               "ifname": "phy1-ap0",
+                               "config": {"ssid": "Home-5G"}}]},
+}
+STATUS_IWINFO = {
+    "phy0-ap0": {"phy": "phy0", "ssid": "Home", "country": "JP",
+                 "mode": "Master", "channel": 6, "frequency": 2437,
+                 "txpower": 17, "quality": 60, "quality_max": 70,
+                 "signal": -50, "noise": -95, "bitrate": 0,
+                 "encryption": {"enabled": True, "wpa": [2],
+                                "authentication": ["psk"],
+                                "ciphers": ["ccmp"]}},
+    "phy1-ap0": {"phy": "phy1", "ssid": "Home-5G", "country": "JP",
+                 "mode": "Master", "channel": 36, "center_chan1": 42,
+                 "frequency": 5180, "txpower": 20, "quality": 65,
+                 "quality_max": 70, "signal": -45, "noise": -97,
+                 "bitrate": 0},
+}
+STATUS_STATIONS = {"phy0-ap0": ["aa:bb:cc:00:00:01"],
+                   "phy1-ap0": ["aa:bb:cc:00:00:02", "aa:bb:cc:00:00:03"]}
+
+# The restricted login with the read calls of SPEC 4.4 (OPNSENSE_ACL itself
+# stays as it was: other tests use iwinfo as their "denied" object).
+STATUS_ACL = copy.deepcopy(OPNSENSE_ACL)
+STATUS_ACL["ubus"].update({
+    "iwinfo": ["devices", "info", "assoclist", "freqlist"],
+    "hostapd.*": ["get_clients", "get_status"],
+    "network.wireless": ["status"],
+})
+OBJECTS.update({"network.wireless": ["status", "up", "down"],
+                "hostapd.phy1-ap0": ["get_clients", "get_status"]})
+
+
+def _network_wireless_status(self, _token, _args):
+    data = getattr(self, "wireless_status", None)
+    return 0, json.loads(json.dumps(
+        STATUS_NETWORK_WIRELESS if data is None else data))
+
+
+def _iwinfo_info(self, _token, args):
+    table = getattr(self, "iwinfo", None) or STATUS_IWINFO
+    data = table.get(args.get("device"))
+    return (4, None) if data is None else (0, dict(data))
+
+
+def _hostapd_clients(ifname):
+    def handler(self, _token, _args):
+        table = getattr(self, "stations", None) or STATUS_STATIONS
+        macs = table.get(ifname, [])
+        return 0, {"freq": 2437, "clients": {m: {"auth": True}
+                                             for m in macs}}
+    return handler
+
+
+FakeAP._network_wireless_status = _network_wireless_status
+FakeAP._iwinfo_info = _iwinfo_info
+FakeAP._hostapd_phy0_ap0_get_clients = _hostapd_clients("phy0-ap0")
+FakeAP._hostapd_phy1_ap0_get_clients = _hostapd_clients("phy1-ap0")
+# -- end of status --
+
+
 if __name__ == "__main__":
     # Manual use: python fake_ap.py  -> serves until Ctrl-C.
     import tempfile
