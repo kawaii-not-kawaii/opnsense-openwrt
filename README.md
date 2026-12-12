@@ -25,7 +25,7 @@ Network interfaces, VLANs, firewall and package management (all easy ways to loc
 - OPNsense 26.7 or newer.
 - OpenWrt 25.12 on the access point. Other releases that have `rpcd` and `uhttpd-mod-ubus` may work; they are not tested.
 - The AP serves its web interface over HTTPS (for example `luci-ssl`, which gives `uhttpd` a self-signed certificate). The plugin talks to `https://<ap>/ubus`. Plain HTTP is not supported.
-- For the one-time setup: SSH with root password login enabled on the AP (the OpenWrt default), and the AP's root password. If you cannot or do not want to give OPNsense the root password, use the [manual setup](docs/manual-setup.md).
+- For the one-time setup: SSH password login for root on the AP (Dropbear allows it by default) and a root password set on the AP. If you only use SSH keys, set a password with `passwd` first; you can turn password login off again after setup. If you cannot or do not want to give OPNsense the root password, use the [manual setup](docs/manual-setup.md).
 
 ## Install
 
