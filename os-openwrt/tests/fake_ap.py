@@ -13,6 +13,18 @@ rpcd session.c:
   (UBUS_STATUS_PERMISSION_DENIED); rpcd's uci plugin answers [6] for a
   config outside the session's "uci" ACL.
 
+Setup support (rpcd session.c, uci.c, file.c, main.c):
+- logins are checked first against the fixed `users`, then against the
+  `login` sections of the rpcd config as rpcd last loaded it; the fake only
+  re-reads the committed config on `/etc/init.d/rpcd reload` (stricter than
+  rpcd, which re-reads it at every login);
+- a login section's `read` / `write` must be lists (rpcd ignores options of
+  another type) and its password a crypt hash ($6$ checked with openssl);
+- the session ACL is built from the JSON files written to
+  /usr/share/rpcd/acl.d/, objects and methods matched with fnmatch;
+- uci add/set/delete stage per session; commit makes them current;
+- file read/write/exec work on an in-memory file table.
+
 The null session 000...0 may only call session.access / session.login
 (rpcd's "unauthenticated" ACL group).
 
@@ -20,6 +32,8 @@ Certificates are made at test time with the openssl command line; private
 keys live only in a temporary directory.
 """
 
+import copy
+import fnmatch
 import json
 import os
 import secrets
@@ -95,11 +109,37 @@ OBJECTS = {
     "session": ["create", "list", "grant", "revoke", "access", "set", "get",
                 "unset", "destroy", "login"],
     "system": ["board", "info", "reboot"],
-    "uci": ["configs", "get", "state", "set", "changes", "revert", "apply",
-            "confirm", "rollback"],
+    "uci": ["configs", "get", "state", "add", "set", "delete", "changes",
+            "revert", "commit", "apply", "confirm", "rollback"],
     "iwinfo": ["devices", "info", "assoclist", "freqlist"],
     "file": ["read", "write", "exec"],
+    "hostapd.phy0-ap0": ["get_clients", "get_status"],
 }
+
+ACL_DIR = "/usr/share/rpcd/acl.d/"
+
+SYSUPGRADE_CONF = ("## This file contains files and directories that should\n"
+                   "## be preserved during an upgrade.\n\n"
+                   "# /etc/example.conf\n# /etc/openvpn/\n")
+
+# rpcd's default config (package/system/rpcd/files/rpcd.config)
+RPCD_CONFIG = {
+    "cfg014ba1": {".anonymous": True, ".type": "rpcd", ".name": "cfg014ba1",
+                  ".index": 0, "socket": "/var/run/ubus/ubus.sock",
+                  "timeout": "30"},
+    "cfg024ba1": {".anonymous": True, ".type": "login", ".name": "cfg024ba1",
+                  ".index": 1, "username": "root", "password": "$p$root",
+                  "read": ["*"], "write": ["*"]},
+}
+
+
+class _RpcError(Exception):
+    """A JSON-RPC level error from a handler (e.g. -32003 timeout)."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 def make_cert(directory, name="ap", cn="OpenWrt"):
@@ -198,6 +238,16 @@ class FakeAP:
         self.requests = []
         self.delay = 0.0
         self.lock = threading.Lock()
+        # setup support
+        self.files = {"/etc/sysupgrade.conf": SYSUPGRADE_CONF}
+        self.file_modes = {}
+        self.rpcd = copy.deepcopy(RPCD_CONFIG)       # committed config
+        self.rpcd_loaded = copy.deepcopy(RPCD_CONFIG)  # what rpcd uses
+        self.staged = {}         # token -> staged rpcd config
+        self.reloads = 0
+        self.reload_reply = "ok"  # "timeout": reply lost while rpcd restarts
+        self.on_login = None      # callback(username) before each login
+        self._hash_cache = {}
         self.set_cert(certfile, keyfile)
         self.httpd = _TLSServer(("127.0.0.1", 0), _Handler)
         self.httpd.ap = self
@@ -260,10 +310,10 @@ class FakeAP:
             return False
         if ses["acl"] == "*":
             return True
+        # rpcd uh_foreach_matching_acl: fnmatch on object and function
         for pattern, methods in ses["acl"].get("ubus", {}).items():
-            if pattern == obj or (pattern.endswith("*")
-                                  and obj.startswith(pattern[:-1])):
-                if method in methods or "*" in methods:
+            if fnmatch.fnmatchcase(obj, pattern):
+                if any(fnmatch.fnmatchcase(method, m) for m in methods):
                     return True
         return False
 
@@ -281,17 +331,31 @@ class FakeAP:
             return self._error(rid, -32002, "Access denied")
         if method not in OBJECTS[obj]:
             return self._result(rid, 3)  # METHOD_NOT_FOUND
-        handler = getattr(self, "_%s_%s" % (obj, method), None)
+        handler = getattr(self, ("_%s_%s" % (obj, method))
+                          .replace(".", "_").replace("-", "_"), None)
         if handler is None:
             return self._result(rid, 0)
-        status, data = handler(token, args or {})
+        try:
+            status, data = handler(token, args or {})
+        except _RpcError as exc:
+            return self._error(rid, exc.code, exc.message)
         return self._result(rid, status, data)
 
     def _session_login(self, _token, args):
-        user = self.users.get(args.get("username"))
         if "username" not in args or "password" not in args:
             return 2, None
-        if user is None or user["password"] != args["password"]:
+        if self.on_login is not None:
+            self.on_login(args["username"])
+        acl = None
+        user = self.users.get(args.get("username"))
+        if user is not None:
+            if user["password"] == args["password"]:
+                acl = user["acl"]
+        else:
+            section = self._rpcd_login(args["username"], args["password"])
+            if section is not None:
+                acl = self._acl_for(section)
+        if acl is None:
             with self.lock:
                 self.failed_logins += 1
             return 6, None
@@ -299,7 +363,7 @@ class FakeAP:
         token = secrets.token_hex(16)
         with self.lock:
             self.sessions[token] = {"user": args["username"],
-                                    "acl": user["acl"], "timeout": timeout,
+                                    "acl": acl, "timeout": timeout,
                                     "expires": time.monotonic() + timeout}
             self.issued.append(token)
             self.logins += 1
@@ -311,6 +375,222 @@ class FakeAP:
         with self.lock:
             self.sessions.pop(token, None)
         return 0, None
+
+    # -- rpcd logins from uci (session.c rpc_login_test_login) --------
+
+    def _hash_ok(self, digest, password):
+        if not digest:
+            return True       # rpcd: no password set
+        if not digest.startswith("$6$") or digest.count("$") != 3:
+            return False      # $p$<user> (shadow) is not imitated
+        key = (digest, password)
+        if key not in self._hash_cache:
+            salt = digest.split("$")[2]
+            proc = subprocess.run(
+                [shutil.which("openssl"), "passwd", "-6", "-salt", salt,
+                 "-stdin"], input=password + "\n", capture_output=True,
+                text=True, check=False)
+            self._hash_cache[key] = proc.stdout.strip() == digest
+        return self._hash_cache[key]
+
+    def _rpcd_login(self, username, password):
+        with self.lock:
+            sections = sorted(self.rpcd_loaded.values(),
+                              key=lambda s: s[".index"])
+        for sec in sections:
+            if sec[".type"] != "login" or sec.get("username") != username:
+                continue
+            pw = sec.get("password")
+            if not isinstance(pw, str):
+                continue
+            if self._hash_ok(pw, password):
+                return sec
+        return None
+
+    @staticmethod
+    def _permitted(section, perm, group):
+        """rpc_login_test_permission: only list options count."""
+        values = section.get(perm)
+        if isinstance(values, list):
+            for pattern in values:
+                if pattern.startswith("!") and \
+                        fnmatch.fnmatchcase(group, pattern[1:].strip()):
+                    return False
+            for pattern in values:
+                if pattern and not pattern.startswith("!") and \
+                        fnmatch.fnmatchcase(group, pattern):
+                    return True
+        if perm == "read":
+            return FakeAP._permitted(section, "write", group)
+        return False
+
+    def _acl_for(self, section):
+        acl = {"ubus": {}, "uci": [], "file": {}}
+        with self.lock:
+            texts = [t for p, t in sorted(self.files.items())
+                     if p.startswith(ACL_DIR) and p.endswith(".json")]
+        for text in texts:
+            try:
+                groups = json.loads(text)
+            except ValueError:
+                continue
+            for group, spec in groups.items():
+                for perm in ("read", "write"):
+                    scopes = spec.get(perm)
+                    if not isinstance(scopes, dict) or \
+                            not self._permitted(section, perm, group):
+                        continue
+                    for obj, methods in scopes.get("ubus", {}).items():
+                        acl["ubus"].setdefault(obj, []).extend(methods)
+                    for conf in scopes.get("uci", []):
+                        acl["uci"].append(conf)
+                    for path, ops in scopes.get("file", {}).items():
+                        acl["file"].setdefault(path, []).extend(ops)
+        return acl
+
+    def _acl(self, token):
+        ses = self._session(token)
+        return ses["acl"] if ses else {}
+
+    # -- uci on config rpcd (staged per session) -----------------------
+
+    def _rpcd_view(self, token):
+        with self.lock:
+            return self.staged.get(token, self.rpcd)
+
+    def _rpcd_stage(self, token):
+        with self.lock:
+            if token not in self.staged:
+                self.staged[token] = copy.deepcopy(self.rpcd)
+            return self.staged[token]
+
+    @staticmethod
+    def _apply_values(section, values):
+        for key, value in values.items():
+            if isinstance(value, list):
+                section[key] = [str(v) for v in value]
+            else:
+                section[key] = str(value)
+
+    def _uci_write_denied(self, token, config):
+        acl = self._acl(token)
+        return acl != "*" and config not in acl.get("uci", [])
+
+    def _uci_add(self, token, args):
+        if args.get("config") != "rpcd" or not args.get("type"):
+            return 2, None
+        if self._uci_write_denied(token, "rpcd"):
+            return 6, None
+        conf = self._rpcd_stage(token)
+        with self.lock:
+            index = max([s[".index"] for s in conf.values()] + [-1]) + 1
+            name = args.get("name")
+            while not name or name in conf:
+                name = "cfg%06x" % secrets.randbelow(1 << 24)
+            sec = {".anonymous": "name" not in args, ".type": args["type"],
+                   ".name": name, ".index": index}
+            self._apply_values(sec, args.get("values") or {})
+            conf[name] = sec
+        return 0, {"section": name}
+
+    def _uci_set(self, token, args):
+        if args.get("config") != "rpcd":
+            return 0, None    # other configs: accepted, not imitated
+        if self._uci_write_denied(token, "rpcd"):
+            return 6, None
+        conf = self._rpcd_stage(token)
+        with self.lock:
+            sec = conf.get(args.get("section"))
+            if sec is None:
+                return 4, None
+            self._apply_values(sec, args.get("values") or {})
+        return 0, None
+
+    def _uci_delete(self, token, args):
+        if args.get("config") != "rpcd":
+            return 2, None
+        if self._uci_write_denied(token, "rpcd"):
+            return 6, None
+        conf = self._rpcd_stage(token)
+        with self.lock:
+            if args.get("section") not in conf:
+                return 4, None
+            option = args.get("option")
+            if option:
+                conf[args["section"]].pop(option, None)
+            else:
+                del conf[args["section"]]
+        return 0, None
+
+    def _uci_commit(self, token, args):
+        if not args.get("config"):
+            return 2, None
+        if self._uci_write_denied(token, args["config"]):
+            return 6, None
+        if args["config"] == "rpcd":
+            with self.lock:
+                staged = self.staged.pop(token, None)
+                if staged is not None:
+                    self.rpcd = staged
+        return 0, None
+
+    # -- file (file.c) --------------------------------------------------
+
+    def _file_allowed(self, token, path, op):
+        acl = self._acl(token)
+        if acl == "*":
+            return True
+        return op in acl.get("file", {}).get(path, [])
+
+    def _file_read(self, token, args):
+        path = args.get("path")
+        if not path:
+            return 2, None
+        if not self._file_allowed(token, path, "read"):
+            return 6, None
+        with self.lock:
+            if path not in self.files:
+                return 4, None
+            return 0, {"data": self.files[path]}
+
+    def _file_write(self, token, args):
+        path = args.get("path")
+        if not path or "data" not in args:
+            return 2, None
+        if not self._file_allowed(token, path, "write"):
+            return 6, None
+        with self.lock:
+            if args.get("append"):
+                self.files[path] = self.files.get(path, "") + args["data"]
+            else:
+                self.files[path] = args["data"]
+            if path not in self.file_modes or not args.get("append"):
+                self.file_modes[path] = args.get("mode", 0o666)
+        return 0, None
+
+    def _file_exec(self, token, args):
+        if not self._file_allowed(token, args.get("command"), "exec"):
+            return 6, None
+        if args.get("command") == "/etc/init.d/rpcd" and \
+                args.get("params") == ["reload"]:
+            with self.lock:
+                self.rpcd_loaded = copy.deepcopy(self.rpcd)
+                self.reloads += 1
+            if self.reload_reply == "timeout":
+                raise _RpcError(-32003, "ubus request timed out")
+            return 0, {"code": 0, "stdout": "", "stderr": ""}
+        return 4, None
+
+    def _hostapd_phy0_ap0_get_status(self, _token, _args):
+        return 0, {"status": "ENABLED", "freq": 5180, "channel": 36}
+
+    def login_sections(self, username="opnsense", loaded=False):
+        """Committed (or loaded) rpcd login sections for username."""
+        with self.lock:
+            conf = self.rpcd_loaded if loaded else self.rpcd
+            return [copy.deepcopy(s) for s in conf.values()
+                    if s[".type"] == "login"
+                    and s.get("username") == username]
 
     def _system_board(self, _token, _args):
         return 0, json.loads(json.dumps(BOARD))
@@ -335,7 +615,8 @@ class FakeAP:
         acl = ses["acl"] if ses else {}
         if acl != "*" and config not in acl.get("uci", []):
             return 6, None
-        values = UCI.get(config)
+        values = self._rpcd_view(token) if config == "rpcd" \
+            else UCI.get(config)
         if values is None:
             return 4, None
         section = args.get("section")

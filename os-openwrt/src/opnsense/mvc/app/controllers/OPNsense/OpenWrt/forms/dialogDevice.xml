@@ -24,6 +24,20 @@
         <help>HTTPS port of the access point (uhttpd), usually 443.</help>
     </field>
     <field>
+        <id>device.password</id>
+        <label>Password</label>
+        <type>password</type>
+        <advanced>true</advanced>
+        <help>Password of the restricted login opnsense on the access point. Set up fills it in; enter it here only after a manual setup (docs/manual-setup.md). Leave empty to keep the stored one.</help>
+    </field>
+    <field>
+        <id>device.cert_sha256</id>
+        <label>Certificate fingerprint</label>
+        <type>text</type>
+        <advanced>true</advanced>
+        <help>SHA-256 fingerprint of the access point certificate (64 hex characters). Set up and Trust new certificate fill it in.</help>
+    </field>
+    <field>
         <id>device.description</id>
         <label>Description</label>
         <type>text</type>
