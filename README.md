@@ -23,7 +23,7 @@ Network interfaces, VLANs, firewall and package management (all easy ways to loc
 ## Requirements
 
 - OPNsense 26.7 or newer.
-- OpenWrt 25.12 on the access point. Other releases that have `rpcd` and `uhttpd-mod-ubus` may work; they are not tested.
+- OpenWrt 25.12 on the access point. Other releases that have `rpcd` and `uhttpd-mod-ubus` may work; they are not tested. On older netifd, Wi-Fi status comes straight from `network.wireless status`; on 25.12, whose `network.wireless` refuses calls over HTTPS, the plugin falls back to `luci-rpc getWirelessDevices`.
 - The AP serves its web interface over HTTPS (for example `luci-ssl`, which gives `uhttpd` a self-signed certificate). The plugin talks to `https://<ap>/ubus`. Plain HTTP is not supported.
 - For the one-time setup: SSH password login for root on the AP (Dropbear allows it by default) and a root password set on the AP. If you only use SSH keys, set a password with `passwd` first; you can turn password login off again after setup. If you cannot or do not want to give OPNsense the root password, use the [manual setup](docs/manual-setup.md).
 
@@ -86,12 +86,12 @@ The Devices list then shows status (Online, Offline, Certificate changed, Login 
 
 ### What the plugin's AP login can and cannot do
 
-The `opnsense` login is a restricted rpcd user. Its ACL (`os-openwrt/src/opnsense/scripts/OPNsense/OpenWrt/acl/opnsense.json`, version 2) allows:
+The `opnsense` login is a restricted rpcd user. Its ACL (`os-openwrt/src/opnsense/scripts/OPNsense/OpenWrt/acl/opnsense.json`, version 3) allows:
 
-- **Read**: system info and board data; Wi-Fi status and capabilities (`iwinfo`, `hostapd` client lists, `network.wireless status`); the installed package list; UCI `wireless` and `system`; reading the single file `/etc/apk/repositories.d/distfeeds.list`.
-- **Write**: UCI `wireless` and `system` (set, delete, revert, apply, confirm, rollback); Wi-Fi down and up; reboot.
+- **Read**: system info and board data; Wi-Fi status and capabilities (`iwinfo`, `hostapd` client lists, `network.wireless status`, `luci-rpc getWirelessDevices`); the installed package list; UCI `wireless` and `system`; reading the single file `/etc/apk/repositories.d/distfeeds.list`.
+- **Write**: UCI `wireless` and `system` (set, delete, revert, apply, confirm, rollback); running `/sbin/wifi up` (Restart Wi-Fi); reboot.
 
-It cannot run commands, read other files, open a shell, or touch any other UCI config (network, firewall, dhcp, rpcd and so on). It cannot change interfaces, VLANs or packages.
+It can run exactly one command, `/sbin/wifi up`: the ACL grants that command line, not the program, so other arguments (`down`, `config`, ...) are refused. It cannot run anything else, read other files, open a shell, or touch any other UCI config (network, firewall, dhcp, rpcd and so on). It cannot change interfaces, VLANs or packages.
 
 ## Applying changes
 
@@ -131,7 +131,7 @@ The Devices page and the device page show the code or a short message for each f
 | `CERT_CHANGED` | The AP presents a different HTTPS certificate than the pinned one. | If you reset the AP, reinstalled it or replaced the certificate, compare the new fingerprint with the AP (see [Adding an AP](#adding-an-ap)) and use **Trust new certificate** (the certificate button on the row, or on the System tab). If you did nothing to the AP, do not trust it: something else is answering at that address. |
 | `HOSTKEY_CHANGED` | During setup the AP's SSH host key is not the one you confirmed (or changed since the last setup). | Probe again and compare the fingerprints with the AP. Continue only if the AP got new host keys (for example after a reset). Otherwise someone else may be answering. |
 | `AUTH_FAILED` | The AP rejected the `opnsense` login (shown as **Login rejected**), or setup's root password was wrong. | Run setup again. This happens after a factory reset or a firmware flash that dropped `/etc/config/rpcd`. For a wrong root password, retry with the right one. |
-| `ACL_DENIED` | The AP refused a call the ACL should allow (shown as **Permissions out of date**). The ACL file on the AP is missing or older than the plugin's (the current version is v2). | Run setup again. It always writes the ACL shipped with the installed plugin, so an upgraded plugin brings the AP's ACL up to date the same way. |
+| `ACL_DENIED` | The AP refused a call the ACL should allow (shown as **Permissions out of date**). The ACL file on the AP is missing or older than the plugin's (the current version is v3). An AP set up with an older plugin shows **Permissions out of date**, or on OpenWrt 25.12 empty Wi-Fi data (radios down, no clients, unknown client count), until setup is run again. | Run setup again. It always writes the ACL shipped with the installed plugin, so an upgraded plugin brings the AP's ACL up to date the same way. |
 | `ROLLED_BACK` | A change made the AP stop answering, so it was undone by the rollback timer. | Nothing is lost; the old settings are back. Try a smaller change, or check the setting (a different channel, a changed network) that cut the path to the AP. |
 | `BUSY` | Another change to this AP is running or waiting for confirmation. | Wait a minute and try again; confirm or revert the pending change in LuCI if there is one. |
 | `INVALID` | A value failed validation (for example a channel not allowed, a password shorter than 8 characters, a bad hostname). | Fix the marked field. Values are checked against the AP's own lists. |
