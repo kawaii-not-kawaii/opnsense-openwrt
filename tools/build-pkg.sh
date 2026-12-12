@@ -157,6 +157,10 @@ scripts: {
 service configd restart >/dev/null 2>&1 || true
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json /var/lib/php/tmp/opnsense_acl_cache.json >/dev/null 2>&1 || true
 rm -rf /tmp/opnsense_*cache* >/dev/null 2>&1 || true
+# Regenerate the syslog-ng config so the f_local_openwrt filter (the change
+# log, SPEC section 10) takes effect: rebuild the template, restart syslog-ng.
+/usr/local/sbin/configctl template reload OPNsense/Syslog >/dev/null 2>&1 || true
+/usr/local/sbin/configctl syslog restart >/dev/null 2>&1 || true
 EOD
 
   post-deinstall: <<EOD
@@ -164,6 +168,8 @@ EOD
 service configd restart >/dev/null 2>&1 || true
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json /var/lib/php/tmp/opnsense_acl_cache.json >/dev/null 2>&1 || true
 rm -rf /tmp/opnsense_*cache* >/dev/null 2>&1 || true
+/usr/local/sbin/configctl template reload OPNsense/Syslog >/dev/null 2>&1 || true
+/usr/local/sbin/configctl syslog restart >/dev/null 2>&1 || true
 EOD
 }
 UCL

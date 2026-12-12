@@ -1294,3 +1294,12 @@ FakeAP._iwinfo_txpowerlist = _w_txpowerlist
 FakeAP._iwinfo_countrylist = _w_countrylist
 FakeAP._iwinfo_info = _w_info
 # -- end of wireless --
+# -- system (issues #11, #12) --
+# The login used by the System tab tests: the apply ACL plus the write calls
+# of SPEC 4.4 for reboot and Wi-Fi restart. system.reboot and
+# network.wireless up/down answer status 0 and change nothing; tests read
+# ap.calls("system", "reboot") and ap.calls("network.wireless", "down"/"up").
+SYSTEM_ACL = copy.deepcopy(APPLY_ACL)
+SYSTEM_ACL["ubus"]["system"] = ["board", "info", "reboot"]
+SYSTEM_ACL["ubus"]["network.wireless"] = ["status", "up", "down"]
+# -- end of system --

@@ -277,8 +277,8 @@ All under `/api/openwrt/`, POST for changes, JSON in and out.
 | `device/clients/<uuid>` | §8 |
 | `device/get_wireless/<uuid>` | radios and networks with their allowed values |
 | `device/set_radio/<uuid>/<section>`, `device/set_network/<uuid>/<section>` | §6 |
-| `device/set_system/<uuid>` | hostname |
-| `device/reboot/<uuid>`, `device/wifi_restart/<uuid>` | §7.3 |
+| `device/set_hostname/<uuid>` | hostname (POST `{hostname}`) |
+| `device/reboot/<uuid>`, `device/wifi_restart/<uuid>` (POST) | §7.3 |
 | `updates/status`, `updates/check/<uuid>` | §9 |
 
 Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> ...`); configd `cache_ttl` is 60 s for `overview` and 0 for the others.

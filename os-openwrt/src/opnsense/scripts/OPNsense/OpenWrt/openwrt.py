@@ -35,6 +35,10 @@ Subcommands:
                            validate a Radios / Networks form (JSON object,
                            directly in the run dir, read and deleted first)
                            and apply it with rollback (SPEC 7.1, 7.2)
+  set-hostname <uuid> <hostname>
+                           change system.@system[0].hostname with rollback
+  reboot <uuid>            ubus system reboot
+  wifi-restart <uuid>      ubus network.wireless down, then up
 """
 
 import argparse
@@ -52,6 +56,7 @@ from lib import status  # noqa: E402  (issue #6: status)
 from lib import apply  # noqa: E402  (issue #8: apply)
 from lib import clients  # noqa: E402  (issue #7: clients)
 from lib import wireless  # noqa: E402  (issues #9, #10: wireless)
+from lib import system  # noqa: E402  (issues #11, #12: system)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -65,7 +70,8 @@ class _Parser(argparse.ArgumentParser):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
                            "{version,probe,probe-cert,board,status,check-updates,update-status,setup,"
-                           "trust-cert,overview,clients,apply} ...")
+                           "trust-cert,overview,clients,apply,set-hostname,reboot,wifi-restart,"
+                           "get-wireless,set-radio,set-network} ...")
 
 
 def _device(uuid):
@@ -268,6 +274,35 @@ def _add_wireless_parsers(sub):
         p.set_defaults(func=func)
 # -- end of wireless --
 
+# -- system (issues #11, #12) --
+def cmd_set_hostname(args):
+    return system.set_hostname(_device(args.uuid), args.hostname,
+                               config.ensure_rundir())
+
+
+def cmd_reboot(args):
+    return system.reboot(_device(args.uuid), config.ensure_rundir())
+
+
+def cmd_wifi_restart(args):
+    return system.wifi_restart(_device(args.uuid), config.ensure_rundir())
+
+
+def _add_system_parsers(sub):
+    p = sub.add_parser("set-hostname", add_help=False)
+    p.add_argument("uuid")
+    p.add_argument("hostname")
+    p.set_defaults(func=cmd_set_hostname)
+
+    p = sub.add_parser("reboot", add_help=False)
+    p.add_argument("uuid")
+    p.set_defaults(func=cmd_reboot)
+
+    p = sub.add_parser("wifi-restart", add_help=False)
+    p.add_argument("uuid")
+    p.set_defaults(func=cmd_wifi_restart)
+# -- end of system --
+
 
 def build_parser():
     parser = _Parser(prog="openwrt.py", add_help=False)
@@ -300,6 +335,7 @@ def build_parser():
     _add_apply_parser(sub)  # issue #8
     _add_clients_parser(sub)
     _add_wireless_parsers(sub)  # issues #9, #10
+    _add_system_parsers(sub)  # issues #11, #12
     return parser
 
 
