@@ -17,6 +17,8 @@ Subcommands:
                            password and is deleted before connecting
   trust-cert <uuid> <cert_sha256>
                            succeed if a fresh probe shows this fingerprint
+  overview                 state, model, firmware, clients and update
+                           summary of every device record (issue #5)
 """
 
 import argparse
@@ -29,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lib import VERSION  # noqa: E402
 from lib import config, ubus, updates  # noqa: E402
 from lib import changelog, setup  # noqa: E402  (issue #3: setup)
+from lib import overview  # noqa: E402  (issue #5: overview)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -41,7 +44,8 @@ class _Parser(argparse.ArgumentParser):
     def exit(self, status=0, message=None):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
-                           "{version,probe-cert,board,check-updates,update-status,setup,trust-cert} ...")
+                           "{version,probe-cert,board,check-updates,update-status,setup,trust-cert,"
+                           "overview} ...")
 
 
 def _device(uuid):
@@ -131,6 +135,18 @@ def _add_setup_parsers(sub):
 
 # -- end of setup and trust-cert ---------------------------------------
 
+# -- overview (issue #5) --------------------------------------------------
+
+def cmd_overview(_args):
+    return overview.overview()
+
+
+def _add_overview_parsers(sub):
+    p = sub.add_parser("overview", add_help=False)
+    p.set_defaults(func=cmd_overview)
+
+# -- end of overview --------------------------------------------------------
+
 
 def build_parser():
     parser = _Parser(prog="openwrt.py", add_help=False)
@@ -158,6 +174,7 @@ def build_parser():
     p.set_defaults(func=cmd_update_status)
     # end of update checks
     _add_setup_parsers(sub)
+    _add_overview_parsers(sub)
     return parser
 
 

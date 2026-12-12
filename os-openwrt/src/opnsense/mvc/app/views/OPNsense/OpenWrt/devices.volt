@@ -26,6 +26,9 @@ POSSIBILITY OF SUCH DAMAGE.
 
 <script>
     $(document).ready(function () {
+        /* same commands as docs/manual-setup.md, "Removing the login from an access point" */
+        const removeLoginCommands = $('#remove-login-commands').text();
+
         const T = {
             setup: '{{ lang._('Set up') }}',
             trust: '{{ lang._('Trust new certificate') }}',
@@ -51,8 +54,115 @@ POSSIBILITY OF SUCH DAMAGE.
             trusted: '{{ lang._('New certificate trusted.') }}',
             model: '{{ lang._('Model') }}',
             firmware: '{{ lang._('Firmware') }}',
-            enterPassword: '{{ lang._('Enter the root password.') }}'
+            enterPassword: '{{ lang._('Enter the root password.') }}',
+            /* devices overview (issue #5) */
+            online: '{{ lang._('Online') }}',
+            offline: '{{ lang._('Offline') }}',
+            certChanged: '{{ lang._('Certificate changed') }}',
+            authFailed: '{{ lang._('Login rejected') }}',
+            aclDenied: '{{ lang._('Permissions out of date') }}',
+            notSetUp: '{{ lang._('Not set up') }}',
+            disabled: '{{ lang._('Disabled') }}',
+            invalid: '{{ lang._('Invalid record') }}',
+            error: '{{ lang._('Error') }}',
+            checking: '{{ lang._('Checking...') }}',
+            setupAgain: '{{ lang._('Set up again') }}',
+            refresh: '{{ lang._('Refresh') }}',
+            updateAvailable: '{{ lang._('Update available') }}',
+            newSeries: '{{ lang._('New release series') }}',
+            upToDate: '{{ lang._('Up to date') }}',
+            packageUpdates: '{{ lang._('package updates') }}',
+            customImage: '{{ lang._('custom image') }}',
+            checkFailed: '{{ lang._('Check failed') }}',
+            lastChecked: '{{ lang._('Last checked') }}',
+            deleteTitle: '{{ lang._('Delete device') }}',
+            deleteText: '{{ lang._('Delete this device? This only deletes the record in OPNsense. The login opnsense stays on the access point until you remove it there (see docs/manual-setup.md, "Removing the login from an access point"):') }}',
+            deleteCmd: '{{ lang._('Delete') }}'
         };
+
+        /* ---- overview (issue #5): status cells come from one extra call ---- */
+        let overview = {};          /* uuid -> overview row */
+        let overviewLoaded = false;
+        let overviewChecked = '';
+
+        function statusOf(row) {
+            return overview[row.uuid] ? overview[row.uuid].status : undefined;
+        }
+
+        /* status code -> [label text, bootstrap label class] */
+        function statusLabel(status) {
+            switch (status) {
+                case 'online': return [T.online, 'label-success'];
+                case 'UNREACHABLE': return [T.offline, 'label-danger'];
+                case 'CERT_CHANGED': return [T.certChanged, 'label-warning'];
+                case 'AUTH_FAILED': return [T.authFailed, 'label-danger'];
+                case 'ACL_DENIED': return [T.aclDenied, 'label-danger'];
+                case 'not-set-up': return [T.notSetUp, 'label-default'];
+                case 'disabled': return [T.disabled, 'label-default'];
+                case 'INVALID': return [T.invalid, 'label-danger'];
+                default: return [T.error + (status ? ' (' + status + ')' : ''), 'label-danger'];
+            }
+        }
+
+        function updateText(u) {
+            if (!u) {
+                return '';
+            }
+            if (u.error) {
+                return T.checkFailed;
+            }
+            const parts = [];
+            if (u.release === 'update') {
+                parts.push(T.updateAvailable + (u.latest ? ' (' + u.latest + ')' : ''));
+            } else if (u.release === 'new-series') {
+                parts.push(T.newSeries);
+            }
+            if (u.packages) {
+                parts.push(u.packages + ' ' + T.packageUpdates);
+            }
+            if (u.image === 'custom') {
+                parts.push(T.customImage);
+            }
+            if (!parts.length && u.release === 'current') {
+                parts.push(T.upToDate);
+            }
+            return parts.join(', ');
+        }
+
+        function loadOverview() {
+            $('#overview-refresh .fa').addClass('fa-spin');
+            ajaxGet('/api/openwrt/devices/overview', {}, function (data) {
+                $('#overview-refresh .fa').removeClass('fa-spin');
+                if (data && data.devices && !data.error) {
+                    overview = data.devices;
+                    overviewLoaded = true;
+                    overviewChecked = data.checked || '';
+                    $('#overview-checked').text(overviewChecked ? T.lastChecked + ': ' + overviewChecked : '');
+                    $('#grid-devices').bootgrid('reload');
+                }
+            });
+        }
+
+        function reloadAll() {
+            $('#grid-devices').bootgrid('reload');
+            loadOverview();
+        }
+
+        /* the grid is only repainted, the row data comes from search_device */
+        function cellFormatter(render) {
+            return function (column, row) {
+                const o = overview[row.uuid];
+                if (!overviewLoaded || !o) {
+                    return $('<span class="text-muted">').text(overviewLoaded ? '-' : '').prop('outerHTML');
+                }
+                return render(o);
+            };
+        }
+
+        function textCell(value) {
+            const text = (value === null || value === undefined || value === '') ? '-' : String(value);
+            return $('<span>').text(text).prop('outerHTML');
+        }
 
         /* 64 hex chars -> AB:CD:... for reading */
         function formatFp(fp) {
@@ -160,7 +270,7 @@ POSSIBILITY OF SUCH DAMAGE.
                                 {root_password: password, cert_sha256: cert.sha256},
                                 function (data) {
                                     dlg.close();
-                                    $('#grid-devices').bootgrid('reload');
+                                    reloadAll();
                                     if (data && data.result === 'ok') {
                                         const board = data.board || {};
                                         showMessage(BootstrapDialog.TYPE_SUCCESS, T.done, details([
@@ -208,7 +318,7 @@ POSSIBILITY OF SUCH DAMAGE.
                                 {cert_sha256: cert.sha256},
                                 function (data) {
                                     dlg.close();
-                                    $('#grid-devices').bootgrid('reload');
+                                    reloadAll();
                                     if (data && data.result === 'ok') {
                                         showMessage(BootstrapDialog.TYPE_SUCCESS, T.trustTitle, $('<p>').text(T.trusted));
                                     } else {
@@ -235,7 +345,14 @@ POSSIBILITY OF SUCH DAMAGE.
                     },
                     classname: 'fa fa-fw fa-key',
                     title: T.setup,
-                    sequence: 10
+                    sequence: 10,
+                    /* offered while not set up or when the login stopped working */
+                    filter: function (cell) {
+                        const row = cell && cell.getData ? cell.getData() : {};
+                        const status = statusOf(row);
+                        return !overviewLoaded || status === undefined ||
+                            ['not-set-up', 'AUTH_FAILED', 'ACL_DENIED'].indexOf(status) !== -1;
+                    }
                 },
                 trust_cert: {
                     method: function () {
@@ -244,11 +361,40 @@ POSSIBILITY OF SUCH DAMAGE.
                     classname: 'fa fa-fw fa-certificate',
                     title: T.trust,
                     sequence: 20,
-                    /* status comes with the overview (#5); until then always offered */
                     filter: function (cell) {
                         const row = cell && cell.getData ? cell.getData() : {};
-                        return row.cert_sha256 && (row.status === undefined || row.status === 'CERT_CHANGED');
+                        const status = statusOf(row);
+                        return row.cert_sha256 && (!overviewLoaded || status === undefined || status === 'CERT_CHANGED');
                     }
+                },
+                /* replaces the stock delete button: the text says how to remove the login on the AP */
+                delete: {
+                    method: function () {
+                        const uuid = $(this).data('row-id');
+                        const $body = $('<div>').append($('<p>').text(T.deleteText))
+                            .append($('<pre>').text(removeLoginCommands));
+                        BootstrapDialog.show({
+                            type: BootstrapDialog.TYPE_DANGER,
+                            title: T.deleteTitle,
+                            message: $body,
+                            buttons: [{
+                                label: T.cancel,
+                                action: function (dlg) { dlg.close(); }
+                            }, {
+                                label: T.deleteCmd,
+                                cssClass: 'btn-danger',
+                                action: function (dlg) {
+                                    dlg.close();
+                                    ajaxCall('/api/openwrt/devices/del_device/' + encodeURIComponent(uuid), {}, function () {
+                                        reloadAll();
+                                    });
+                                }
+                            }]
+                        });
+                    },
+                    classname: 'fa fa-fw fa-trash-o',
+                    title: T.deleteCmd,
+                    sequence: 100
                 }
             },
             options: {
@@ -257,13 +403,28 @@ POSSIBILITY OF SUCH DAMAGE.
                         const link = $('<a>').attr('href', '/ui/openwrt/device/' + encodeURIComponent(row.uuid));
                         link.text(row.name);
                         return link.prop('outerHTML');
-                    }
+                    },
+                    status: cellFormatter(function (o) {
+                        const l = statusLabel(o.status);
+                        return $('<span class="label">').addClass(l[1]).text(l[0]).prop('outerHTML');
+                    }),
+                    model: cellFormatter(function (o) { return textCell(o.model); }),
+                    firmware: cellFormatter(function (o) { return textCell(o.firmware); }),
+                    clients: cellFormatter(function (o) { return textCell(o.clients); }),
+                    update: cellFormatter(function (o) { return textCell(updateText(o.update)); })
                 }
             }
         });
+
+        $('#overview-refresh').on('click', loadOverview);
+        loadOverview();
     });
 </script>
 
+<div class="content-box" style="padding: 0.5em 1em;">
+    <button id="overview-refresh" type="button" class="btn btn-xs btn-default"><span class="fa fa-fw fa-refresh"></span> {{ lang._('Refresh') }}</button>
+    <small id="overview-checked" class="text-muted"></small>
+</div>
 <div class="tab-content content-box">
     <table id="grid-devices" class="table table-condensed table-hover table-striped table-responsive" data-editDialog="DialogDevice">
         <thead>
@@ -272,8 +433,13 @@ POSSIBILITY OF SUCH DAMAGE.
             <th data-column-id="enabled" data-width="6em" data-type="string" data-formatter="rowtoggle">{{ lang._('Enabled') }}</th>
             <th data-column-id="name" data-type="string" data-formatter="name_link">{{ lang._('Name') }}</th>
             <th data-column-id="host" data-type="string">{{ lang._('Host') }}</th>
-            <th data-column-id="port" data-width="6em" data-type="string">{{ lang._('Port') }}</th>
-            <th data-column-id="description" data-type="string">{{ lang._('Description') }}</th>
+            <th data-column-id="status" data-width="12em" data-sortable="false" data-formatter="status">{{ lang._('Status') }}</th>
+            <th data-column-id="model" data-sortable="false" data-formatter="model">{{ lang._('Model') }}</th>
+            <th data-column-id="firmware" data-width="9em" data-sortable="false" data-formatter="firmware">{{ lang._('Firmware') }}</th>
+            <th data-column-id="clients" data-width="6em" data-sortable="false" data-formatter="clients">{{ lang._('Clients') }}</th>
+            <th data-column-id="update" data-sortable="false" data-formatter="update">{{ lang._('Update') }}</th>
+            <th data-column-id="port" data-width="6em" data-type="string" data-visible="false">{{ lang._('Port') }}</th>
+            <th data-column-id="description" data-type="string" data-visible="false">{{ lang._('Description') }}</th>
             <th data-column-id="cert_sha256" data-type="string" data-visible="false">{{ lang._('Certificate') }}</th>
             <th data-column-id="commands" data-width="10em" data-formatter="commands" data-sortable="false">{{ lang._('Commands') }}</th>
         </tr>
@@ -295,8 +461,9 @@ POSSIBILITY OF SUCH DAMAGE.
 <div class="content-box" style="padding: 1em;">
     <p>{{ lang._('After adding an access point, use the key button to set it up: the plugin shows the certificate of the access point for you to confirm, then uses the root password once to create the restricted login opnsense.') }}</p>
     <p>{{ lang._('Deleting a device here does not change the access point. To remove the login there, run on the access point:') }}</p>
-    <pre>for s in $(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='opnsense'$/\1/p"); do uci delete rpcd.$s; done
-uci commit rpcd; rm -f /usr/share/rpcd/acl.d/opnsense.json
+    <pre id="remove-login-commands">for s in $(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='opnsense'$/\1/p"); do uci delete "rpcd.$s"; done
+uci commit rpcd
+rm -f /usr/share/rpcd/acl.d/opnsense.json
 sed -i '\#^/usr/share/rpcd/acl.d/opnsense.json$#d' /etc/sysupgrade.conf
 /etc/init.d/rpcd reload</pre>
 </div>

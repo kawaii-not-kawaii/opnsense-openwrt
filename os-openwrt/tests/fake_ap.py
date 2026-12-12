@@ -653,6 +653,56 @@ class FakeAP:
         return 0, {"value": values[section][option]}
 
 
+# -- overview (issue #5) --------------------------------------------------
+# Wireless status and hostapd client lists. Per-instance overrides:
+#   ap.wireless    replaces WIRELESS_STATUS
+#   ap.stations    {ifname: [mac, ...]} replaces STATIONS
+
+# The shipped ACL (SPEC 4.4) lets the login read these.
+OPNSENSE_ACL["ubus"]["network.wireless"] = ["status"]
+OPNSENSE_ACL["ubus"]["hostapd.*"] = ["get_clients", "get_status"]
+
+WIRELESS_STATUS = {
+    "radio0": {"up": True, "pending": False, "autostart": True,
+               "interfaces": [
+                   {"section": "default_radio0", "ifname": "phy0-ap0",
+                    "config": {"mode": "ap", "ssid": "Home"}}]},
+    "radio1": {"up": True, "pending": False, "autostart": True,
+               "interfaces": [
+                   {"section": "default_radio1", "ifname": "phy1-ap0",
+                    "config": {"mode": "ap", "ssid": "Home"}},
+                   {"section": "mesh", "ifname": "phy1-mesh0",
+                    "config": {"mode": "mesh"}}]},
+}
+STATIONS = {"phy0-ap0": ["aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"],
+            "phy1-ap0": ["aa:bb:cc:00:00:03"]}
+
+OBJECTS["network.wireless"] = ["status", "up", "down"]
+OBJECTS["hostapd.phy1-ap0"] = ["get_clients", "get_status"]
+
+
+def _network_wireless_status(self, _token, _args):
+    return 0, json.loads(json.dumps(getattr(self, "wireless", None)
+                                    or WIRELESS_STATUS))
+
+
+def _hostapd_clients(self, ifname):
+    stations = getattr(self, "stations", None)
+    macs = (STATIONS if stations is None else stations).get(ifname, [])
+    return 0, {"freq": 5180, "clients": {
+        mac: {"auth": True, "assoc": True, "authorized": True}
+        for mac in macs}}
+
+
+FakeAP._network_wireless_status = _network_wireless_status
+FakeAP._hostapd_phy0_ap0_get_clients = \
+    lambda self, _t, _a: _hostapd_clients(self, "phy0-ap0")
+FakeAP._hostapd_phy1_ap0_get_clients = \
+    lambda self, _t, _a: _hostapd_clients(self, "phy1-ap0")
+FakeAP._hostapd_phy1_ap0_get_status = FakeAP._hostapd_phy0_ap0_get_status
+# -- end of overview --------------------------------------------------------
+
+
 if __name__ == "__main__":
     # Manual use: python fake_ap.py  -> serves until Ctrl-C.
     import tempfile
