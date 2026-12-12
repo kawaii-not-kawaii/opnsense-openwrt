@@ -51,8 +51,8 @@ class _Parser(argparse.ArgumentParser):
     def exit(self, status=0, message=None):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
-                           "{version,probe-cert,board,status,check-updates,update-status,setup,trust-cert,"
-                           "overview,clients} ...")
+                           "{version,probe,probe-cert,board,status,check-updates,update-status,setup,"
+                           "trust-cert,overview,clients} ...")
 
 
 def _device(uuid):
