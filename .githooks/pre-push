@@ -1,0 +1,23 @@
+#!/bin/sh
+# Re-checks every commit being pushed (catches commits made with --no-verify),
+# then runs the full unit test suite. Needs a Python with urllib3:
+#   git config oow.testpython <path-to-python>
+top=$(git rev-parse --show-toplevel)
+PY=$(sh "$(dirname "$0")/_python") || exit 1
+zero=0000000000000000000000000000000000000000
+while read -r lref lsha rref rsha; do
+	[ "$lsha" = "$zero" ] && continue   # branch deletion
+	if [ "$rsha" = "$zero" ]; then
+		base=$(git merge-base "$lsha" origin/main 2>/dev/null)
+		range=${base:+$base..}$lsha
+	else
+		range=$rsha..$lsha
+	fi
+	echo "pre-push: checking $range" >&2
+	"$PY" "$(cd "$(dirname "$0")" && pwd)/../tools/checks.py" --range "$range" || exit 1
+done
+TP=$(git config --get oow.testpython || echo "$PY")
+"$TP" -c 'import urllib3' 2>/dev/null || { echo "pre-push: $TP has no urllib3 (git config oow.testpython <python with urllib3>)" >&2; exit 1; }
+echo "pre-push: running unit tests" >&2
+cd "$top" && "$TP" -m unittest discover -s os-openwrt/tests >/tmp/oow-pre-push.log 2>&1 || { tail -30 /tmp/oow-pre-push.log >&2; echo "pre-push: unit tests failed" >&2; exit 1; }
+tail -1 /tmp/oow-pre-push.log >&2

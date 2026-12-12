@@ -1,0 +1,7 @@
+#!/bin/sh
+# Secrets, private details, syntax and hygiene of the staged files (tools/checks.py).
+# The checker is taken from next to this hooks directory, so every worktree is
+# checked by the same version even if its branch predates the checker.
+here=$(cd "$(dirname "$0")" && pwd)
+PY=$(sh "$here/_python") || exit 1
+exec "$PY" "$here/../tools/checks.py" --staged

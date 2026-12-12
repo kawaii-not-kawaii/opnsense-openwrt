@@ -1,0 +1,25 @@
+#!/bin/sh
+# Subject line 1-72 characters, blank line before the body, no WIP/fixup/squash
+# commits, and the same secret/private-detail scan as the content.
+f="$1"
+subject=$(grep -v '^#' "$f" | head -n1)
+second=$(grep -v '^#' "$f" | sed -n 2p)
+fail() { echo "commit-msg: $*" >&2; exit 1; }
+[ -n "$subject" ] || fail "empty subject"
+[ ${#subject} -le 72 ] || fail "subject longer than 72 characters (${#subject})"
+[ -z "$second" ] || fail "second line must be blank"
+case "$subject" in
+	WIP*|wip*|fixup!*|squash!*|amend!*) fail "WIP/fixup/squash commits are not allowed" ;;
+esac
+PY=$(sh "$(dirname "$0")/_python") || exit 1
+OOW_HOOKS=$(cd "$(dirname "$0")" && pwd) exec "$PY" - "$f" <<'P'
+import os, sys, subprocess
+top = os.path.join(os.environ["OOW_HOOKS"], "..")
+sys.path.insert(0, os.path.join(top, "tools"))
+import checks
+f = checks.Findings(); deny = checks.load_denylist()
+for i, line in enumerate(open(sys.argv[1], encoding="utf-8", errors="replace"), 1):
+    if not line.startswith("#"):
+        checks.scan_text("commit message", i, line, deny, f)
+sys.exit(0 if f.report() else 1)
+P

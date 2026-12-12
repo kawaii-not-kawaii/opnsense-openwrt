@@ -1,0 +1,7 @@
+#!/bin/sh
+# Prints a Python 3 interpreter: git config oow.python, else python3, else python.
+p=$(git config --get oow.python 2>/dev/null)
+for c in "$p" python3 python; do
+	[ -n "$c" ] && command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null && { echo "$c"; exit 0; }
+done
+echo "no Python 3.9+ found (set: git config oow.python <path>)" >&2; exit 1
