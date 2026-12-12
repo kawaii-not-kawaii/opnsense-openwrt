@@ -1,0 +1,2 @@
+{"version": 2, "architecture": "aarch64_cortex-a53",
+ "packages": {"uhttpd": "2025.2-r3", "kmod-mt7915e": "6.12.58-r1"}}

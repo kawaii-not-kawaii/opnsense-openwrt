@@ -36,3 +36,30 @@ function openwrt_syslog()
 
     return $logfacilities;
 }
+
+/*
+ * Daily update check (SPEC section 9) at a fixed minute between 03:00 and
+ * 05:00. Hour and minute come from the hostname, so they differ between
+ * routers (the OpenWrt mirrors see no thundering herd) but do not change on
+ * every reload.
+ */
+function openwrt_cron()
+{
+    $jobs = [];
+
+    $model = new \OPNsense\OpenWrt\OpenWrt();
+    if ((string)$model->general->update_check !== '1') {
+        return $jobs;
+    }
+
+    $seed = hexdec(substr(md5((string)gethostname()), 0, 6)) % 120;
+    $hour = 3 + intdiv($seed, 60);
+    $minute = $seed % 60;
+    $jobs[]['autocron'] = [
+        '/usr/local/sbin/configctl -d openwrt check-updates all',
+        (string)$minute,
+        (string)$hour,
+    ];
+
+    return $jobs;
+}

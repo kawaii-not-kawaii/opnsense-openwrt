@@ -8,6 +8,8 @@ Subcommands:
   version                  {"version": "0.1.0"}
   probe-cert <host> <port> leaf certificate: sha256, subject, not_after
   board <uuid>             log in to the device and return "system board"
+  check-updates <uuid|all> check firmware and packages, store updates.json
+  update-status            print the stored update results
 """
 
 import argparse
@@ -18,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lib import VERSION  # noqa: E402
-from lib import config, ubus  # noqa: E402
+from lib import config, ubus, updates  # noqa: E402
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -31,7 +33,7 @@ class _Parser(argparse.ArgumentParser):
     def exit(self, status=0, message=None):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
-                           "{version,probe-cert,board} ...")
+                           "{version,probe-cert,board,check-updates,update-status} ...")
 
 
 def _device(uuid):
@@ -61,6 +63,20 @@ def cmd_board(args):
         return client.call("system", "board")
 
 
+# -- update checks (SPEC section 9) ---------------------------------------
+
+def cmd_check_updates(args):
+    if args.target == "all":
+        return updates.check_updates(updates.enabled_devices(), True)
+    return updates.check_updates([_device(args.target)], False)
+
+
+def cmd_update_status(_args):
+    return updates.read_results()
+
+
+# -- end of update checks ---------------------------------------------------
+
 def build_parser():
     parser = _Parser(prog="openwrt.py", add_help=False)
     sub = parser.add_subparsers(dest="command", parser_class=_Parser)
@@ -77,6 +93,15 @@ def build_parser():
     p = sub.add_parser("board", add_help=False)
     p.add_argument("uuid")
     p.set_defaults(func=cmd_board)
+
+    # update checks
+    p = sub.add_parser("check-updates", add_help=False)
+    p.add_argument("target")    # device uuid or "all"
+    p.set_defaults(func=cmd_check_updates)
+
+    p = sub.add_parser("update-status", add_help=False)
+    p.set_defaults(func=cmd_update_status)
+    # end of update checks
     return parser
 
 

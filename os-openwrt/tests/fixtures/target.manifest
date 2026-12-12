@@ -1,0 +1,14 @@
+apk-mbedtls - 3.0.5-r3
+base-files - 1718~981c978eff
+busybox - 1.37.0-r1
+dropbear - 2025.89-r1
+jansson4 - 2.14.1-r1
+kmod-mt7915e - 6.12.58-r1
+libgcc1 - 14.3.0-r5
+libjson-c5 - 0.18-r1
+libmbedtls21 - 3.6.4-r1
+libubox20260213 - 2026.06.19~7dd12784-r1
+libustream-mbedtls20201210 - 2025.10.03~a5c4f9c1-r1
+luci - 26.1-r1
+luci-base - 26.1-r1
+uci - 2025.1-r1
