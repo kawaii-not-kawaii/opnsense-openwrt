@@ -29,13 +29,18 @@ os-openwrt/
       Api/DevicesController.php                        (device records, setup)
       Api/DeviceController.php                         (live data and changes for one AP)
       Api/UpdatesController.php                        (update check)
-      forms/dialogDevice.xml, forms/radio.xml, forms/network.xml, forms/system.xml
+      forms/dialogDevice.xml   (device record; the device page builds its forms from get_wireless)
   src/opnsense/mvc/app/views/OPNsense/OpenWrt/devices.volt, device.volt
   src/opnsense/scripts/OPNsense/OpenWrt/
       openwrt.py                (CLI entry point, one subcommand per configd action)
       lib/ubus.py               (HTTPS JSON-RPC client, sessions, pinning)
+      lib/config.py             (device records from config.xml)
+      lib/errors.py             (error codes, §4.3)
       lib/setup.py, lib/ssh.py  (setup over SSH, host key probe; SPEC 5)
       lib/apply.py              (apply with rollback)
+      lib/changelog.py          (change log lines, §10)
+      lib/status.py, lib/overview.py  (device page status, Devices list and widget)
+      lib/system.py             (hostname, reboot, Wi-Fi restart)
       lib/clients.py            (client list and router-side names)
       lib/wireless.py           (Radios and Networks: allowed values, validation)
       lib/updates.py            (update check)
@@ -98,6 +103,7 @@ The backend always prints JSON. Failures are `{"error": CODE, "message": text}` 
 | `INVALID` | value failed validation | field-level message |
 | `UBUS_ERROR` | any other ubus status code | message with object, method and code |
 | `BUSY` | another change to the same AP is running (lock file, §6), or a change from another session waits for confirmation on the AP | "Another change is in progress" |
+| `INTERNAL` | unexpected exception in the backend (a bug) | message; details in the system log |
 
 ### 4.4 Permissions on the AP
 
@@ -135,7 +141,7 @@ The plugin logs in as a restricted rpcd user whose ACL (`/usr/share/rpcd/acl.d/o
 }
 ```
 
-The ACL file carries a version (`"description": "... v3"`); setup always writes the shipped file, so a newer package replaces it on the next setup, and a login set up with an older version gets `ACL_DENIED` for the calls it lacks ("run setup again"). rpcd matches ACL objects and methods with `fnmatch()` (rpcd `session.c`, `uh_foreach_matching_acl`), so `hostapd.*` covers every `hostapd.<ifname>` object.
+The ACL file carries a version (`"description": "... v3"` today); setup always writes the shipped file, so a newer package replaces it on the next setup, and a login set up with an older version gets `ACL_DENIED` for the calls it lacks ("run setup again"). rpcd matches ACL objects and methods with `fnmatch()` (rpcd `session.c`, `uh_foreach_matching_acl`), so `hostapd.*` covers every `hostapd.<ifname>` object.
 
 Wireless state is read with `network.wireless status`. On OpenWrt 25.12 netifd's `network.wireless` is a ucode object that rejects arguments it does not declare, and uhttpd adds `ubus_rpc_session` to every call over HTTPS, so the call fails with ubus status 2 (`INVALID_ARGUMENT`); the backend then asks `luci-rpc getWirelessDevices`, which answers the same per-radio shape (plus iwinfo data) and accepts the extra argument. Older netifd answers the first call. Both answers include each interface's Wi-Fi `key`; fields are copied by name, so it never reaches the output. The same ucode restriction rules out `network.wireless up`/`down`, so Restart Wi-Fi (§7.3) runs `/sbin/wifi up` through rpcd `file exec`. rpcd checks exec as `session access` on scope `file`, function `exec`, objects matched with `fnmatch()` (`file.c`, `rpc_file_exec_run`): first against the canonical command path alone; if that is not granted and `params` was sent, against the path followed by each string parameter, joined by single spaces. The ACL grants only the string `/sbin/wifi up`, so the bare path fails and exactly these arguments pass; `/sbin/wifi` alone, `/sbin/wifi down`, `/sbin/wifi config` or extra arguments are refused. rpcd grants a scope's entries from the `read` or `write` table alike when the login holds that permission for the group (`session.c`, `rpc_login_setup_acl_file`); the entry lives under `write` because running it changes state, as in LuCI's own ACLs.
 
@@ -274,7 +280,7 @@ All under `/api/openwrt/`, POST for changes, JSON in and out.
 | `devices/search_device`, `get_device/<uuid>`, `add_device`, `set_device/<uuid>`, `del_device/<uuid>`, `toggle_device/<uuid>` | device records (ApiMutableModelControllerBase) |
 | `devices/probe_cert` | `{host, port}` → fingerprint, subject, expiry |
 | `devices/probe` | `{host, port, ssh_port}` → as `probe_cert`, plus `ssh_port` and `ssh_hostkeys` `[{type, sha256}]` |
-| `devices/setup/<uuid>` | `{root_password, cert_sha256, ssh_hostkey_sha256, ssh_port}` → runs §5 |
+| `devices/setup/<uuid>` | `{root_password, cert_sha256, ssh_hostkey_sha256, ssh_port}` → runs §5; returns `{result: "ok", ...}` without the password (the backend's `status: "ok"` stays server-side) |
 | `devices/trust_cert/<uuid>` | `{cert_sha256}` → saves after a fresh probe matches |
 | `devices/overview` | all devices: online, model, firmware, client count, update status (cached ≤ 60 s) |
 | `device/status/<uuid>` | board, system info, radios, networks (read-only view) |
@@ -291,7 +297,7 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 
 - **Menu**: Services › OpenWrt › Devices (`/ui/openwrt/devices`), Log File. The device page `/ui/openwrt/device/<uuid>` is reached from the Devices list (hidden menu entry for the ACL).
 - **ACL**: `page-services-openwrt`, patterns `ui/openwrt/*`, `api/openwrt/*`.
-- **Devices**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected), model, firmware, clients, update; Add opens the setup dialog (§5).
+- **Devices**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; each row has a **Set up** button (shown while not set up, or on Login rejected / Permissions out of date) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
 - **Device page** tabs:
   - **Overview**: model, firmware, uptime, load, memory, radios (band, channel, width, power, clients) and networks.
   - **Radios**, **Networks**: forms per section, one Save per section (§6), with a progress state "Applying… / Confirmed / Rolled back".
