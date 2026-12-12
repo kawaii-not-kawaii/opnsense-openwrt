@@ -1,0 +1,10 @@
+{"arch_packages": "aarch64_cortex-a53",
+ "default_packages": ["base-files", "busybox", "dropbear", "uci", "apk-mbedtls", "-unwanted"],
+ "linux_kernel": {"vermagic": "0123456789abcdef"},
+ "metadata_version": 1,
+ "profiles": {
+   "glinet_gl-mt6000": {"device_packages": ["kmod-mt7915e", "-dropbear", "uhttpd"],
+                        "supported_devices": ["glinet,gl-mt6000"], "title": "GL-MT6000"},
+   "tplink_archer-ax23-v1": {"device_packages": [], "supported_devices": ["tplink,archer-ax23-v1"]},
+   "vendor_by-id-only": {"device_packages": ["foo"]}},
+ "target": "mediatek/filogic", "version_code": "r32540", "version_number": "25.12.0"}
