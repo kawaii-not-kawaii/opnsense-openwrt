@@ -43,7 +43,7 @@ class DeviceController extends ApiControllerBase
     {
         // The id goes onto a command line: accept nothing but a UUID.
         if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         $result = json_decode(trim((string)(new Backend())->configdpRun('openwrt status', [$uuid], false, 60)), true);
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
@@ -60,7 +60,7 @@ class DeviceController extends ApiControllerBase
             return ['error' => 'INVALID', 'message' => 'GET required'];
         }
         if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         $result = json_decode(trim((string)(new Backend())->configdpRun('openwrt clients', [$uuid], false, 60)), true);
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
@@ -82,7 +82,7 @@ class DeviceController extends ApiControllerBase
             return ['error' => 'INVALID', 'message' => 'GET required'];
         }
         if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         $result = json_decode(trim((string)(new Backend())->configdpRun('openwrt get-wireless', [$uuid], false, 90)), true);
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];
@@ -112,7 +112,7 @@ class DeviceController extends ApiControllerBase
             return ['error' => 'INVALID', 'message' => 'POST required'];
         }
         if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         if (!is_string($section) || !preg_match(self::SECTION_RE, $section)) {
             return ['error' => 'INVALID', 'message' => 'invalid section name',
@@ -179,7 +179,7 @@ class DeviceController extends ApiControllerBase
             return ['error' => 'INVALID', 'message' => 'POST required'];
         }
         if (!is_string($uuid) || !preg_match(self::UUID_RE, $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         $result = json_decode(
             trim((string)(new Backend())->configdpRun('openwrt ' . $action, array_merge([$uuid], $extra), false, $timeout)),

@@ -50,11 +50,11 @@ To uninstall:
 pkg delete os-openwrt
 ```
 
-This leaves your device records in OPNsense's configuration and does not touch any AP. Remove the login from each AP first if you want it gone (see [Removing an AP](#removing-an-access-point)).
+This leaves your access point records in OPNsense's configuration and does not touch any AP. Remove the login from each AP first if you want it gone (see [Removing an AP](#removing-an-access-point)).
 
 ## Adding an AP
 
-1. Go to **Services > OpenWrt > Devices** and click **+**. Enter a name, the host (IP address or hostname) and the HTTPS port (usually 443). Save. The device shows **Not set up**.
+1. Go to **Services > OpenWrt > Access points** and click **+**. Enter a name, the host (IP address or hostname) and the HTTPS port (usually 443). Save. The access point shows **Not set up**.
 2. Click the key button (**Set up**) on the row. The plugin contacts the AP and shows two things to confirm:
    - the **HTTPS certificate** fingerprint (SHA-256), subject and expiry;
    - the **SSH host key** fingerprints. Setup uses one key: ed25519, else ecdsa, else rsa. The SSH port defaults to 22; change it and click **Scan again** if needed.
@@ -80,9 +80,9 @@ The plugin first probes the certificate and host key again; if either differs fr
 3. adds the ACL file to `/etc/sysupgrade.conf`, so the login survives firmware upgrades;
 4. reloads rpcd.
 
-It then logs in over HTTPS as `opnsense` to prove it works and saves the login and both fingerprints in the device record. **The root password is used once, over SSH, and is never stored or logged.** Running setup again is safe: it replaces the password and the ACL and keeps one login.
+It then logs in over HTTPS as `opnsense` to prove it works and saves the login and both fingerprints in the access point record. **The root password is used once, over SSH, and is never stored or logged.** Running setup again is safe: it replaces the password and the ACL and keeps one login.
 
-The Devices list then shows status (Online, Offline, Certificate changed, Login rejected, Permissions out of date), model, firmware, client count and update state. Click the name to open the device page: **Overview**, **Radios**, **Networks**, **Clients** and **System** tabs.
+The Access points list then shows status (Online, Offline, Certificate changed, Login rejected, Permissions out of date), model, firmware, client count and update state. Click the name to open the access point page: **Overview**, **Radios**, **Networks**, **Clients** and **System** tabs.
 
 ### What the plugin's AP login can and cannot do
 
@@ -110,7 +110,7 @@ Restart Wi-Fi and Reboot ask for confirmation first; they are not covered by the
 
 ## Removing an AP
 
-Deleting a device in OPNsense removes only the device record. The `opnsense` login and ACL stay on the AP until you remove them. The delete dialog shows the commands; they are also in [docs/manual-setup.md](docs/manual-setup.md#removing-the-login-from-an-access-point). Sessions the plugin still holds end at their 5-minute timeout at the latest.
+Deleting an access point in OPNsense removes only its record. The `opnsense` login and ACL stay on the AP until you remove them. The delete dialog shows the commands; they are also in [docs/manual-setup.md](docs/manual-setup.md#removing-the-login-from-an-access-point). Sessions the plugin still holds end at their 5-minute timeout at the latest.
 
 ## Security notes
 
@@ -123,7 +123,7 @@ Deleting a device in OPNsense removes only the device record. The `opnsense` log
 
 ## Troubleshooting
 
-The Devices page and the device page show the code or a short message for each failure.
+The Access points page and the access point page show the code or a short message for each failure.
 
 | Code | What it means | What to do |
 |---|---|---|
@@ -140,7 +140,7 @@ The Devices page and the device page show the code or a short message for each f
 
 ## Screenshots
 
-Screenshots of Devices, Clients and a rollback message will be added.
+Screenshots of Access points, Clients and a rollback message will be added.
 
 ## Development
 

@@ -96,18 +96,18 @@ The **Set up** dialog in OPNsense shows the fingerprint it sees; it must be the 
 
 The dialog also shows the SSH host key fingerprints. Compare them on the access point with `dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key | grep Fingerprint` (and `dropbear_rsa_host_key`); it prints `Fingerprint: SHA256:...` in the same form as the dialog.
 
-## 3. Enter the device in OPNsense
+## 3. Enter the access point in OPNsense
 
-Services > OpenWrt > Devices > **+**. Fill in name, host and port, then switch on the advanced view and enter:
+Services > OpenWrt > Access points > **+**. Fill in name, host and port, then switch on the advanced view and enter:
 
 - **Password**: the password the script printed;
 - **Certificate fingerprint**: the 64 hex characters from step 2, without colons.
 
-Save. The device then works like one set up by the plugin. Do not use the **Set up** button for it unless you want the plugin to replace the password.
+Save. The access point then works like one set up by the plugin. Do not use the **Set up** button for it unless you want the plugin to replace the password.
 
 ## Removing the login from an access point
 
-Deleting a device in OPNsense only deletes the record. To remove the login from the access point, run there:
+Deleting an access point in OPNsense only deletes its record. To remove the login from the access point, run there:
 
 ```sh
 for s in $(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='opnsense'$/\1/p"); do uci delete "rpcd.$s"; done

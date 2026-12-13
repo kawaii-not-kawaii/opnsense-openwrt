@@ -85,8 +85,8 @@ POSSIBILITY OF SUCH DAMAGE.
             notChecked: '{{ lang._('Not checked') }}',
             checkFailed: '{{ lang._('Check failed') }}',
             lastChecked: '{{ lang._('Last checked') }}',
-            deleteTitle: '{{ lang._('Delete device') }}',
-            deleteText: '{{ lang._('Delete this device? This only deletes the record in OPNsense. The login opnsense stays on the access point until you remove it there (see docs/manual-setup.md, "Removing the login from an access point"):') }}',
+            deleteTitle: '{{ lang._('Delete access point') }}',
+            deleteText: '{{ lang._('Delete this access point? This only deletes the record in OPNsense. The login opnsense stays on the access point until you remove it there (see docs/manual-setup.md, "Removing the login from an access point"):') }}',
             deleteCmd: '{{ lang._('Delete') }}'
         };
 
@@ -532,6 +532,23 @@ POSSIBILITY OF SUCH DAMAGE.
             }
         });
 
+        /* a click anywhere on a row opens the access point page (the same URL as the name
+           link). Clicks on links, buttons, inputs and the command and toggle cells keep
+           their own meaning. Delegated on the wrapper, so it survives grid repaints and
+           works for both the table and the tabulator row markup. */
+        $('#grid-devices-box').on('click', 'tbody tr, .tabulator-row', function (e) {
+            if (e.which > 1 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+                return;
+            }
+            if ($(e.target).closest('a, button, input, select, textarea, label, .command, [class*="command-"], [data-action], .bootstrap-dialog').length) {
+                return;
+            }
+            const href = $(this).find('a[href^="/ui/openwrt/device/index/"]').first().attr('href');
+            if (href) {
+                window.location.href = href;
+            }
+        });
+
         $('#overview-refresh').on('click', loadOverview);
         loadOverview();
     });
@@ -541,7 +558,11 @@ POSSIBILITY OF SUCH DAMAGE.
     <button id="overview-refresh" type="button" class="btn btn-xs btn-default"><span class="fa fa-fw fa-refresh"></span> {{ lang._('Refresh') }}</button>
     <small id="overview-checked" class="text-muted"></small>
 </div>
-<div class="tab-content content-box">
+<style>
+    #grid-devices-box tbody tr, #grid-devices-box .tabulator-row { cursor: pointer; }
+</style>
+<div class="tab-content content-box" id="grid-devices-box">
+  <div class="table-responsive">
     <table id="grid-devices" class="table table-condensed table-hover table-striped table-responsive" data-editDialog="DialogDevice">
         <thead>
         <tr>
@@ -572,11 +593,12 @@ POSSIBILITY OF SUCH DAMAGE.
         </tr>
         </tfoot>
     </table>
+  </div>
 </div>
 
 <div class="content-box" style="padding: 1em;">
     <p>{{ lang._('After adding an access point, use the key button to set it up: the plugin shows the HTTPS certificate and the SSH host key of the access point for you to confirm, then logs in over SSH with the root password once to create the restricted login opnsense.') }}</p>
-    <p>{{ lang._('Deleting a device here does not change the access point. To remove the login there, run on the access point:') }}</p>
+    <p>{{ lang._('Deleting an access point here does not change the access point itself. To remove the login there, run on the access point:') }}</p>
     <pre id="remove-login-commands">for s in $(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='opnsense'$/\1/p"); do uci delete "rpcd.$s"; done
 uci commit rpcd
 rm -f /usr/share/rpcd/acl.d/opnsense.json
@@ -584,4 +606,4 @@ sed -i '\#^/usr/share/rpcd/acl.d/opnsense.json$#d' /etc/sysupgrade.conf
 /etc/init.d/rpcd reload</pre>
 </div>
 
-{{ partial("layout_partials/base_dialog",['fields':formDialogDevice,'id':'DialogDevice','label':lang._('Edit device')])}}
+{{ partial("layout_partials/base_dialog",['fields':formDialogDevice,'id':'DialogDevice','label':lang._('Edit access point')])}}

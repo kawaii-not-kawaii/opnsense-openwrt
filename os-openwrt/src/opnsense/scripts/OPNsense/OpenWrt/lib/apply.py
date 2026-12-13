@@ -87,7 +87,7 @@ class DeviceLock:
         except OSError:
             os.close(fd)
             raise OpenWrtError(BUSY, "another change is in progress on "
-                               "this device") from None
+                               "this access point") from None
         self._fd = fd
         return self
 

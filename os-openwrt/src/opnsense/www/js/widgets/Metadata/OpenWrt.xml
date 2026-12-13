@@ -11,7 +11,7 @@
             <status>Status</status>
             <clients>Clients</clients>
             <update>Update</update>
-            <nodevices>No OpenWrt devices. Click to add one.</nodevices>
+            <nodevices>No OpenWrt access points. Click to add one.</nodevices>
             <noData>Could not fetch OpenWrt data</noData>
             <online>Online</online>
             <offline>Offline</offline>
