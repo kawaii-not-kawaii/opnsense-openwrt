@@ -516,7 +516,7 @@ POSSIBILITY OF SUCH DAMAGE.
             options: {
                 formatters: {
                     name_link: function (column, row) {
-                        const link = $('<a>').attr('href', '/ui/openwrt/device/' + encodeURIComponent(row.uuid));
+                        const link = $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(row.uuid));
                         link.text(row.name);
                         return link.prop('outerHTML');
                     },
