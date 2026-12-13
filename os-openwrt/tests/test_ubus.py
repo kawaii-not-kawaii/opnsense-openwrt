@@ -131,7 +131,7 @@ class UbusTestCase(unittest.TestCase):
 
     def test_logout_destroys_session(self):
         # The plugin's own ACL lacks session.destroy (its sessions simply
-        # expire); setup's root session is destroyed this way.
+        # expire); a login allowed to destroy its session does so here.
         c = ubus.UbusClient("127.0.0.1", self.ap.port, self.certs.a_sha,
                             "root", "root-pass",
                             store=ubus.SessionStore(self.rundir, DEVICE_UUID))

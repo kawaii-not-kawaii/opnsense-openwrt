@@ -88,6 +88,19 @@ class DevicesController extends ApiMutableModelControllerBase
         return preg_match('/^[0-9a-f]{64}$/', $fp) ? $fp : null;
     }
 
+    /* an SSH host key fingerprint as ssh-keygen -l prints it */
+    private static function hostkeyFingerprint($value)
+    {
+        $fp = trim((string)$value);
+        return preg_match('/^SHA256:[A-Za-z0-9+\/]{43}$/', $fp) ? $fp : null;
+    }
+
+    private static function port($value)
+    {
+        $port = trim((string)$value);
+        return (ctype_digit($port) && (int)$port >= 1 && (int)$port <= 65535) ? (string)(int)$port : null;
+    }
+
     /**
      * Run one configd action of the backend and decode its JSON answer.
      * Never call these detached: configd logs the start of a detached
@@ -165,9 +178,33 @@ class DevicesController extends ApiMutableModelControllerBase
     }
 
     /**
-     * POST {root_password, cert_sha256}: create the restricted login on the
-     * AP (SPEC 5 step 3), then store username, generated password and the
-     * confirmed fingerprint. Neither password is ever sent back.
+     * POST {host, port, ssh_port}: the AP's certificate (as probe_cert) and
+     * its SSH host keys ([{type, sha256}]) for the setup dialog.
+     */
+    public function probeAction()
+    {
+        if (!$this->request->isPost()) {
+            return self::failure('INVALID', 'POST required');
+        }
+        $host = trim((string)$this->request->getPost('host', 'string', ''));
+        $valid_host = filter_var($host, FILTER_VALIDATE_IP) !== false ||
+            filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+        if ($host === '' || !$valid_host) {
+            return self::failure('INVALID', gettext('Enter a valid host name or IP address.'));
+        }
+        $port = self::port($this->request->getPost('port', 'string', '443'));
+        $ssh_port = self::port($this->request->getPost('ssh_port', 'string', '22'));
+        if ($port === null || $ssh_port === null) {
+            return self::failure('INVALID', gettext('Enter a valid port.'));
+        }
+        return self::backend('probe', [$host, $port, $ssh_port], 90);
+    }
+
+    /**
+     * POST {root_password, cert_sha256, ssh_hostkey_sha256, ssh_port}:
+     * create the restricted login on the AP over SSH (SPEC 5 step 3), then
+     * store username, generated password and the confirmed fingerprints.
+     * Neither password is ever sent back.
      */
     public function setupAction($uuid = null)
     {
@@ -184,6 +221,14 @@ class DevicesController extends ApiMutableModelControllerBase
         }
         if ($fp === null) {
             return self::failure('INVALID', gettext('Confirm the certificate first.'));
+        }
+        $hostkey = self::hostkeyFingerprint($this->request->getPost('ssh_hostkey_sha256', null, ''));
+        if ($hostkey === null) {
+            return self::failure('INVALID', gettext('Confirm the SSH host key first.'));
+        }
+        $ssh_port = self::port($this->request->getPost('ssh_port', 'string', '22'));
+        if ($ssh_port === null) {
+            return self::failure('INVALID', gettext('Enter a valid SSH port.'));
         }
         $root_password = $this->request->getPost('root_password', null, '');
         if (!is_string($root_password) || $root_password === '') {
@@ -213,7 +258,7 @@ class DevicesController extends ApiMutableModelControllerBase
                 return self::failure('INTERNAL', 'cannot write the password file');
             }
             $root_password = null;
-            $data = self::backend('setup', [$uuid, $file, $fp], 180);
+            $data = self::backend('setup', [$uuid, $file, $fp, $hostkey, $ssh_port], 180);
         } finally {
             $root_password = null;
             if (file_exists($file)) {
@@ -226,7 +271,8 @@ class DevicesController extends ApiMutableModelControllerBase
         }
         if (
             ($data['status'] ?? '') !== 'ok' || empty($data['password']) ||
-            empty($data['username']) || self::fingerprint($data['cert_sha256'] ?? '') !== $fp
+            empty($data['username']) || self::fingerprint($data['cert_sha256'] ?? '') !== $fp ||
+            ($data['ssh_hostkey_sha256'] ?? '') !== $hostkey
         ) {
             return self::failure('INTERNAL', 'unexpected answer from the backend');
         }
@@ -235,6 +281,7 @@ class DevicesController extends ApiMutableModelControllerBase
             'username' => $data['username'],
             'password' => $data['password'],
             'cert_sha256' => $fp,
+            'ssh_hostkey_sha256' => $hostkey,
         ], sprintf('OpenWrt: set up device %s', $name));
         unset($data['password']);
         if ($error !== null) {
@@ -244,6 +291,7 @@ class DevicesController extends ApiMutableModelControllerBase
             'result' => 'ok',
             'username' => $data['username'],
             'cert_sha256' => $fp,
+            'ssh_hostkey_sha256' => $hostkey,
             'board' => $data['board'] ?? [],
         ];
     }

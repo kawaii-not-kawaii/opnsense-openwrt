@@ -34,6 +34,7 @@ os-openwrt/
   src/opnsense/scripts/OPNsense/OpenWrt/
       openwrt.py                (CLI entry point, one subcommand per configd action)
       lib/ubus.py               (HTTPS JSON-RPC client, sessions, pinning)
+      lib/setup.py, lib/ssh.py  (setup over SSH, host key probe; SPEC 5)
       lib/apply.py              (apply with rollback)
       lib/clients.py            (client list and router-side names)
       lib/updates.py            (update check)
@@ -60,6 +61,7 @@ devices.device          ArrayField
   username              TextField, default "opnsense"
   password              UpdateOnlyTextField          generated at setup, never returned by the API
   cert_sha256           TextField                    pinned certificate, 64 hex chars, set by setup or "trust new certificate"
+  ssh_hostkey_sha256    TextField, optional          SSH host key confirmed at the last setup ("SHA256:" + 43 base64 chars, as ssh-keygen -l prints it)
   description           DescriptionField
 ```
 
@@ -88,6 +90,7 @@ The backend always prints JSON. Failures are `{"error": CODE, "message": text}` 
 |---|---|---|
 | `UNREACHABLE` | connect or read timeout, refused | "Offline" |
 | `CERT_CHANGED` | fingerprint differs | "Certificate changed" + button "Trust new certificate" |
+| `HOSTKEY_CHANGED` | setup: the AP's SSH host key is not the one the user confirmed | "SSH host key changed: probe again" |
 | `AUTH_FAILED` | login rejected | "Login rejected: run setup again" |
 | `ACL_DENIED` | rpcd refused a call the ACL should allow | "AP permissions out of date: run setup again" |
 | `ROLLED_BACK` | change undone by the rollback timer (§6) | "Change rolled back: AP stopped answering" |
@@ -132,16 +135,25 @@ The ACL file carries a version (`"description": "... v1"`); setup always writes 
 
 ## 5. Adding a device (setup)
 
-1. **Form**: name, host, port, root password (this field is not part of the model and is never saved).
-2. **Certificate**: `openwrt.py probe-cert <host> <port>` connects without verification and returns the SHA-256 fingerprint, subject and expiry. The dialog shows them and asks "Trust this certificate?".
-3. **Setup** (`openwrt.py setup <uuid> <password-file> <cert_sha256>`), using a root session that exists only for these steps and is pinned to the fingerprint the user confirmed (no connection, and so no root password, goes to an unconfirmed certificate):
-   1. `file write /usr/share/rpcd/acl.d/opnsense.json` with the shipped ACL.
-   2. Generate a random 32-character password; hash it on the router (`openssl passwd -6 -stdin`); create or update the rpcd login section with `username=opnsense` (`uci` on config `rpcd`: `username=opnsense`, `password=<hash>`, lists `read=opnsense`, `write=opnsense`; rpcd ignores `read`/`write` unless they are lists), commit. Extra sections for the same username are deleted.
+A stock OpenWrt root session over HTTP ubus has only the rights LuCI's ACL files grant: it may not write `/usr/share/rpcd/acl.d/` or the uci config `rpcd`. Setup therefore logs in once over SSH as root (dropbear allows root password login by default) and uses ubus only afterwards, as the restricted user.
+
+1. **Form**: name, host, port (the model); the setup dialog adds the root password and the SSH port (default 22), which are not part of the model and never saved.
+2. **Probe**: `openwrt.py probe <host> <https-port> <ssh-port>` returns the HTTPS certificate (SHA-256 fingerprint, subject, expiry, as `probe-cert`) and the SSH host keys (`ssh-keyscan -t ed25519,ecdsa,rsa`), each as `{"type", "sha256"}` with the fingerprint in `ssh-keygen -l` form (`SHA256:` + unpadded base64 of the SHA-256 of the key blob). The dialog shows both and asks "Trust and set up". Setup uses one host key: ed25519, else ecdsa, else rsa.
+3. **Setup** (`openwrt.py setup <uuid> <password-file> <cert_sha256> <ssh_hostkey_sha256> [ssh-port]`). Both fingerprints are required. Before the root password goes anywhere, the backend probes the certificate again (`CERT_CHANGED` if it differs) and scans the host keys again (`HOSTKEY_CHANGED` if none has the confirmed fingerprint).
+
+   *SSH connection.* It runs the system OpenSSH client (`/usr/local/bin/ssh` on OPNsense) as `ssh -F /dev/null -T -p <port> -l root <host> '/bin/sh -s'` with `StrictHostKeyChecking=yes`, `UserKnownHostsFile=<temporary file holding only the confirmed key>` (under a `HostKeyAlias`), `GlobalKnownHostsFile=/dev/null`, `HostKeyAlgorithms` limited to that key's type, `PreferredAuthentications=password,keyboard-interactive`, `PubkeyAuthentication=no`, `NumberOfPasswordPrompts=1`, `ConnectTimeout=8`. A different host key stops ssh at key exchange, before authentication (`HOSTKEY_CHANGED`); a rejected password is `AUTH_FAILED`.
+
+   *Root password.* It reaches ssh only through `SSH_ASKPASS` with `SSH_ASKPASS_REQUIRE=force` (OpenSSH 8.4 or later): a two-line askpass script that `cat`s a mode 0600 file, both in a private 0700 directory in `/var/run/openwrt/` that is deleted when ssh ends. It is never in argv, an environment value, a log or the model.
+
+   *Steps.* 1 to 4 are one script sent to ssh on stdin (POSIX sh, `set -e`, idempotent); 5 and 6 run on the router:
+
+   1. Write `/usr/share/rpcd/acl.d/opnsense.json` (the shipped ACL, in a quoted here-document), mode 0644.
+   2. Set the rpcd login: the backend generates a random 32-character password and hashes it on the router (`openssl passwd -6 -stdin`); only the hash goes into the script. The script updates the `login` section with `username=opnsense` (deleting extra ones) or adds one, sets `password=<hash>`, lists `read=opnsense`, `write=opnsense` (`uci add_list`: rpcd ignores `read`/`write` unless they are lists), commits.
    3. Append `/usr/share/rpcd/acl.d/opnsense.json` to `/etc/sysupgrade.conf` if missing.
-   4. Restart rpcd (`file exec /etc/init.d/rpcd reload`), destroy the root session.
-   5. Log in as `opnsense` and call `system board` to prove it works.
-   6. Save `username`, `password`, `cert_sha256` in the device record. The backend prints them as JSON (`{"status": "ok", "username", "cert_sha256", "board": {hostname, model, release}, "password"}`) and the API controller stores them through the model, so config locking and history apply; the password never goes back to the browser.
-4. **Passing the root password**: the API controller writes it to a fresh file in `/var/run/openwrt/` (mode 0600) and passes only the file path to configd; the backend reads and deletes the file before connecting. The root password is never logged, stored in the model or put on a command line.
+   4. `/etc/init.d/rpcd reload`, then print `OPENWRT-SETUP-OK login=<created|updated> sysupgrade=<added|present>`. Without that line, or with a non-zero exit, setup fails with `UBUS_ERROR` (message with the exit code and the last error line, hashes redacted).
+   5. Log in over ubus as `opnsense` (pinned to the confirmed certificate, retrying for a few seconds while rpcd restarts) and call `system board` to prove it works.
+   6. Save `username`, `password`, `cert_sha256` and `ssh_hostkey_sha256` in the device record. The backend prints them as JSON (`{"status": "ok", "username", "cert_sha256", "ssh_hostkey_sha256", "board": {hostname, model, release}, "password"}`) and the API controller stores them through the model, so config locking and history apply; the password never goes back to the browser.
+4. **Passing the root password**: the API controller writes it to a fresh file in `/var/run/openwrt/` (mode 0600) and passes only the file path to configd; the backend reads and deletes the file before connecting, and hands the password to ssh as described above. The root password is never logged, stored in the model or put on a command line.
 5. **Trust new certificate**: probe again, show the new fingerprint, save on confirmation (`openwrt.py trust-cert <uuid> <cert_sha256>` checks that a fresh probe still shows it, without logging in). Logged.
 6. **Manual fallback**: `docs/manual-setup.md` gives a shell script for the AP doing steps 3.1–3.4 and printing the password to paste into OPNsense.
 7. **Deleting a device** removes only the device record. The page tells the user how to remove the `opnsense` login from the AP.
@@ -234,6 +246,7 @@ Checked from the router; the AP only answers `system board`, `rpc-sys packagelis
 - Program name `openwrt`, via Python `syslog` (`LOG_LOCAL4`), filter `src/opnsense/service/templates/OPNsense/Syslog/local/openwrt.conf` → `/var/log/openwrt/`, menu entry "Log File" (`/ui/diagnostics/log/core/openwrt`).
 - Format: `device=<name> action=<set|reboot|wifi-restart|setup|trust-cert|update-check> <details> result=<ok|rolled-back|error:<code>>`.
 - `set` details: `wireless.radio1.channel 36->44`. Passwords: `wireless.default_radio1.key changed`.
+- `setup` details: `host=<host>:<port> ssh=<ssh-port> cert=<sha256> hostkey=<SHA256:...> user=opnsense` (on failure only the hosts and ports).
 - Never logged: root password, rpcd password, Wi-Fi keys, session tokens.
 
 ## 11. API
@@ -244,7 +257,8 @@ All under `/api/openwrt/`, POST for changes, JSON in and out.
 |---|---|
 | `devices/search_device`, `get_device/<uuid>`, `add_device`, `set_device/<uuid>`, `del_device/<uuid>`, `toggle_device/<uuid>` | device records (ApiMutableModelControllerBase) |
 | `devices/probe_cert` | `{host, port}` → fingerprint, subject, expiry |
-| `devices/setup/<uuid>` | `{root_password}` → runs §5 |
+| `devices/probe` | `{host, port, ssh_port}` → as `probe_cert`, plus `ssh_port` and `ssh_hostkeys` `[{type, sha256}]` |
+| `devices/setup/<uuid>` | `{root_password, cert_sha256, ssh_hostkey_sha256, ssh_port}` → runs §5 |
 | `devices/trust_cert/<uuid>` | `{cert_sha256}` → saves after a fresh probe matches |
 | `devices/overview` | all devices: online, model, firmware, client count, update status (cached ≤ 60 s) |
 | `device/status/<uuid>` | board, system info, radios, networks (read-only view) |
@@ -274,6 +288,7 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 - Root passwords are used once for setup (§5) and never stored or logged.
 - The rpcd password is random, per AP, stored only in `config.xml` (and so in the router's config backups, like other OPNsense secrets).
 - Certificates are pinned; there is no "ignore certificate" option.
+- The one SSH login (setup) trusts only the host key the user confirmed; there is no "accept any host key" option, and the password goes to ssh only through `SSH_ASKPASS` (§5).
 - The AP ACL grants no shell access beyond reading one feed list file, and no access to configs other than `wireless` and `system`.
 - The API is reachable only with the `page-services-openwrt` privilege.
 

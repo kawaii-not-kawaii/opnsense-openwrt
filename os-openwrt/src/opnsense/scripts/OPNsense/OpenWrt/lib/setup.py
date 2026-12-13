@@ -1,36 +1,40 @@
 """Adding a device: restricted rpcd login on the AP (SPEC section 5).
 
-setup() runs steps 3.1-3.5 with a root session that exists only for them:
+A stock OpenWrt root session over HTTP ubus may not write
+/usr/share/rpcd/acl.d/ or the rpcd config (LuCI's ACL files grant root
+nothing more), so setup() does steps 3.1-3.4 over SSH as root and only the
+verification over ubus:
 
-  3.1 file write /usr/share/rpcd/acl.d/opnsense.json (the shipped ACL)
-  3.2 random password, hashed with `openssl passwd -6` on this router;
-      create or update the rpcd `login` section with username opnsense
-      (uci add/set/delete on config rpcd, commit)
-  3.3 append the ACL path to /etc/sysupgrade.conf if missing
-  3.4 file exec /etc/init.d/rpcd reload, destroy the root session
-  3.5 log in as opnsense and call "system board"
+  first  re-check the HTTPS certificate and the SSH host key against the
+         fingerprints the user confirmed; a difference stops here, before
+         the root password is sent anywhere
+  3.1-3.4 one POSIX sh script (build_script) run by `ssh root@ap /bin/sh -s`:
+         write the shipped ACL; create or update the rpcd `login` section
+         for opnsense with a hash made on this router (`openssl passwd
+         -6`); add the ACL to /etc/sysupgrade.conf; `/etc/init.d/rpcd
+         reload`
+  3.5    log in as opnsense over ubus and call "system board"
 
-Step 3.6 (saving username, password and fingerprint) is the API
+Step 3.6 (saving username, password and fingerprints) is the API
 controller's job: it stores the result through the model so OPNsense's
 config locking and history apply.
 
 rpcd facts this relies on (openwrt/rpcd, session.c):
 - rpc_login_test_permission() only looks at options of type UCI_TYPE_LIST
-  for `read` / `write`, so both must be uci lists (as in rpcd's default
-  root login: `list read '*'`); uci set with a JSON array makes a list.
+  for `read` / `write`, so both must be uci lists (`uci add_list`).
 - rpc_login_test_password() crypt()s the password against the stored hash,
   so a `$6$` (SHA-512 crypt) hash from openssl works with musl.
-- ACL objects are matched with fnmatch() (uh_foreach_matching_acl), so the
-  ACL's "hostapd.*" covers every hostapd.<ifname> object.
-- `reload` sends SIGHUP: rpcd freezes its sessions, re-executes itself and
-  thaws them (main.c), so the reply to the exec call may be lost.
+- `reload` sends SIGHUP and rpcd re-executes itself, so the first login
+  right after it can fail (verify_login retries).
 
 The root password reaches the backend only as a file in the runtime
-directory; read_secret_file() reads and deletes it before anything else.
+directory; read_secret_file() reads and deletes it before anything else,
+and ssh.run_script() hands it to ssh through SSH_ASKPASS.
 """
 
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -38,7 +42,7 @@ import string
 import subprocess
 import time
 
-from . import ubus
+from . import ssh, ubus
 from .config import normalize_fingerprint
 from .errors import (AUTH_FAILED, CERT_CHANGED, INVALID, UBUS_ERROR,
                      UNREACHABLE, OpenWrtError)
@@ -46,14 +50,14 @@ from .errors import (AUTH_FAILED, CERT_CHANGED, INVALID, UBUS_ERROR,
 ACL_FILE = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "acl", "opnsense.json")
 AP_ACL_PATH = "/usr/share/rpcd/acl.d/opnsense.json"
-AP_SYSUPGRADE_CONF = "/etc/sysupgrade.conf"
-RPCD_INIT = "/etc/init.d/rpcd"
 USERNAME = "opnsense"
 ACL_GROUP = "opnsense"
 PASSWORD_LENGTH = 32
 PASSWORD_ALPHABET = string.ascii_letters + string.digits
-
-UBUS_STATUS_NOT_FOUND = 4
+HASH_RE = re.compile(r"^\$6\$[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$")
+ACL_HEREDOC_END = "OPNSENSE_ACL_EOF"
+RESULT_RE = re.compile(r"^OPENWRT-SETUP-OK login=(created|updated) "
+                       r"sysupgrade=(added|present)$", re.M)
 
 # Login attempts after the rpcd reload (it re-executes itself).
 VERIFY_ATTEMPTS = 10
@@ -170,84 +174,84 @@ def load_acl():
     return text
 
 
-# -- steps ------------------------------------------------------------
+# -- the script run on the AP (steps 3.1-3.4) -------------------------
 
-def write_acl(root, acl_text):
-    root.call("file", "write", {"path": AP_ACL_PATH, "data": acl_text,
-                                "mode": 0o644})
+# busybox ash on OpenWrt. Idempotent: a re-run replaces the password and
+# leaves exactly one login section for opnsense (extra ones, e.g. from an
+# earlier manual setup, are deleted). Prints one result line at the end.
+SCRIPT_TEMPLATE = r"""set -e
+umask 022
+ACL=@ACL_PATH@
+HASH='@HASH@'
+
+# 3.1 the shipped ACL
+mkdir -p /usr/share/rpcd/acl.d
+cat > "$ACL.new" <<'@END@'
+@ACL@@END@
+chmod 0644 "$ACL.new"
+mv -f "$ACL.new" "$ACL"
+
+# 3.2 rpcd login section; read/write must be lists (rpcd ignores options)
+SECS=$(uci -X show rpcd | sed -n "s/^rpcd\.\([^.]*\)\.username='@USER@'$/\1/p")
+SEC=$(echo "$SECS" | sed -n 1p)
+for extra in $(echo "$SECS" | sed 1d); do uci delete "rpcd.$extra"; done
+if [ -n "$SEC" ]; then LOGIN=updated; else SEC=$(uci add rpcd login); LOGIN=created; fi
+uci set "rpcd.$SEC.username=@USER@"
+uci set "rpcd.$SEC.password=$HASH"
+uci -q delete "rpcd.$SEC.read" || true
+uci -q delete "rpcd.$SEC.write" || true
+uci add_list "rpcd.$SEC.read=@GROUP@"
+uci add_list "rpcd.$SEC.write=@GROUP@"
+uci commit rpcd
+
+# 3.3 keep the ACL across firmware upgrades
+touch /etc/sysupgrade.conf
+if grep -qxF "$ACL" /etc/sysupgrade.conf; then
+    SYSUPGRADE=present
+else
+    if [ -s /etc/sysupgrade.conf ] && [ -n "$(tail -c 1 /etc/sysupgrade.conf)" ]; then
+        echo >> /etc/sysupgrade.conf
+    fi
+    echo "$ACL" >> /etc/sysupgrade.conf
+    SYSUPGRADE=added
+fi
+
+# 3.4 reload rpcd
+/etc/init.d/rpcd reload
+
+echo "OPENWRT-SETUP-OK login=$LOGIN sysupgrade=$SYSUPGRADE"
+"""
 
 
-def set_login(root, password_hash):
-    """Create or update the one rpcd login section for USERNAME.
+def build_script(acl_text, password_hash):
+    """The setup script for the AP, with the ACL and the password hash.
 
-    Returns the section name. Extra sections with the same username (left
-    by an earlier manual setup) are deleted so exactly one remains.
+    The hash is not the password, but the script is still never logged.
     """
-    values = {"username": USERNAME, "password": password_hash,
-              "read": [ACL_GROUP], "write": [ACL_GROUP]}
-    data = root.call("uci", "get", {"config": "rpcd"})
-    sections = data.get("values", {}) if isinstance(data, dict) else {}
-    ours = sorted((s for s in sections.values()
-                   if isinstance(s, dict) and s.get(".type") == "login"
-                   and s.get("username") == USERNAME),
-                  key=lambda s: s.get(".index", 0))
-    if ours:
-        name = ours[0][".name"]
-        root.call("uci", "set", {"config": "rpcd", "section": name,
-                                 "values": values})
-        for extra in ours[1:]:
-            root.call("uci", "delete", {"config": "rpcd",
-                                        "section": extra[".name"]})
-    else:
-        added = root.call("uci", "add", {"config": "rpcd", "type": "login",
-                                         "values": values})
-        name = added.get("section") if isinstance(added, dict) else None
-        if not name:
-            raise OpenWrtError(UBUS_ERROR, "uci add on rpcd returned no "
-                               "section")
-    root.call("uci", "commit", {"config": "rpcd"})
-    return name
+    if not HASH_RE.match(password_hash or ""):
+        raise OpenWrtError(INVALID, "unexpected password hash format")
+    if not acl_text.endswith("\n"):
+        acl_text += "\n"
+    if ACL_HEREDOC_END in acl_text.splitlines():
+        raise OpenWrtError(INVALID, "ACL file contains the here-document "
+                           "delimiter")
+    script = SCRIPT_TEMPLATE
+    for placeholder, value in (("@ACL_PATH@", AP_ACL_PATH),
+                               ("@USER@", USERNAME), ("@GROUP@", ACL_GROUP),
+                               ("@END@", ACL_HEREDOC_END),
+                               ("@HASH@", password_hash)):
+        script = script.replace(placeholder, value)
+    # last, so nothing inside the ACL is taken for a placeholder
+    return script.replace("@ACL@", acl_text)
 
 
-def ensure_sysupgrade_entry(root):
-    """Append AP_ACL_PATH to /etc/sysupgrade.conf unless it is listed.
-
-    Returns True if the line was added.
-    """
-    try:
-        data = root.call("file", "read", {"path": AP_SYSUPGRADE_CONF})
-        content = data.get("data", "") if isinstance(data, dict) else ""
-    except OpenWrtError as exc:
-        if getattr(exc, "ubus_status", None) != UBUS_STATUS_NOT_FOUND:
-            raise
-        content = ""
-    if AP_ACL_PATH in (ln.strip() for ln in content.splitlines()):
-        return False
-    prefix = "\n" if content and not content.endswith("\n") else ""
-    root.call("file", "write", {"path": AP_SYSUPGRADE_CONF,
-                                "data": prefix + AP_ACL_PATH + "\n",
-                                "append": True})
-    return True
-
-
-def reload_rpcd(root):
-    """Run `/etc/init.d/rpcd reload`.
-
-    rpcd re-executes itself on the resulting SIGHUP, so the reply can get
-    lost (uhttpd timeout or a dropped connection): that is not an error,
-    the verification login decides.
-    """
-    try:
-        result = root.call("file", "exec", {"command": RPCD_INIT,
-                                            "params": ["reload"]})
-    except OpenWrtError as exc:
-        if exc.code in (UNREACHABLE, UBUS_ERROR):
-            return
-        raise
-    code = result.get("code", 0) if isinstance(result, dict) else 0
-    if code != 0:
-        raise OpenWrtError(UBUS_ERROR, "%s reload exited with code %s"
-                           % (RPCD_INIT, code))
+def check_script_result(output, where):
+    """The script's result line, or UBUS_ERROR if it did not finish."""
+    match = RESULT_RE.search((output or "").replace("\r\n", "\n"))
+    if match is None:
+        raise OpenWrtError(UBUS_ERROR, "setup script on %s did not report "
+                           "success" % where)
+    return {"login": match.group(1), "sysupgrade": match.group(2)}
 
 
 def verify_login(client, attempts=None, delay=None):
@@ -267,38 +271,40 @@ def verify_login(client, attempts=None, delay=None):
     return client.call("system", "board")
 
 
-def setup(device, root_password, cert_sha256, rundir):
+def setup(device, root_password, cert_sha256, hostkey_sha256, rundir,
+          ssh_port=22):
     """Run steps 3.1-3.5 on device; return the JSON result for the caller.
 
-    cert_sha256 is the fingerprint the user confirmed. Every connection is
-    pinned to it, so the root password never goes over an unverified link.
+    cert_sha256 and hostkey_sha256 are the fingerprints the user confirmed.
+    Both are checked again before the root password goes anywhere: the
+    host key by a fresh scan and again by ssh itself (StrictHostKeyChecking
+    against only that key), the certificate by a probe, and every ubus
+    connection afterwards is pinned to it.
     """
     pin = normalize_fingerprint(cert_sha256)
     if pin is None:
         raise OpenWrtError(INVALID, "no confirmed certificate fingerprint: "
-                           "probe the certificate and confirm it first")
+                           "probe the access point and confirm it first")
+    hostkey = ssh.normalize_hostkey_fingerprint(hostkey_sha256)
+    if hostkey is None:
+        raise OpenWrtError(INVALID, "no confirmed SSH host key fingerprint: "
+                           "probe the access point and confirm it first")
+    if not isinstance(ssh_port, int) or not 1 <= ssh_port <= 65535:
+        raise OpenWrtError(INVALID, "invalid SSH port")
     acl_text = load_acl()
-    password = generate_password()
-    password_hash = hash_password(password)
 
-    root = ubus.UbusClient(device.host, device.port, pin, "root",
-                           root_password, store=None)
-    try:
-        try:
-            root.login()
-        except OpenWrtError as exc:
-            if exc.code == AUTH_FAILED:
-                raise OpenWrtError(AUTH_FAILED, "root login to %s:%s "
-                                   "rejected: check the root password"
-                                   % (device.host, device.port)) from None
-            raise
-        write_acl(root, acl_text)
-        set_login(root, password_hash)
-        ensure_sysupgrade_entry(root)
-        reload_rpcd(root)
-    finally:
-        root.logout()
-        root.close()
+    if ubus.probe_cert(device.host, device.port)["sha256"] != pin:
+        raise OpenWrtError(CERT_CHANGED, "certificate of %s:%s is not the "
+                           "confirmed one; probe it again"
+                           % (device.host, device.port))
+    key = ssh.find_confirmed_key(device.host, ssh_port, hostkey)
+
+    password = generate_password()
+    script = build_script(acl_text, hash_password(password))
+    where = "%s:%s" % (device.host, ssh_port)
+    output = ssh.run_script(device.host, ssh_port, key, root_password,
+                            script, rundir)
+    check_script_result(output, where)
 
     store = ubus.SessionStore(rundir, device.uuid)
     store.clear()
@@ -313,6 +319,7 @@ def setup(device, root_password, cert_sha256, rundir):
         "status": "ok",
         "username": USERNAME,
         "cert_sha256": pin,
+        "ssh_hostkey_sha256": hostkey,
         "board": {
             "hostname": str(board.get("hostname", ""))[:64],
             "model": str(board.get("model", ""))[:128],
@@ -321,6 +328,14 @@ def setup(device, root_password, cert_sha256, rundir):
         },
         "password": password,
     }
+
+
+def probe(host, https_port, ssh_port):
+    """The HTTPS certificate and the SSH host keys, for the user to confirm."""
+    info = ubus.probe_cert(host, https_port)
+    info["ssh_port"] = ssh_port
+    info["ssh_hostkeys"] = ssh.probe_host_keys(host, ssh_port)
+    return info
 
 
 def trust_cert(device, cert_sha256):

@@ -41,6 +41,10 @@
                     <Mask>/^[0-9a-fA-F]{64}$/</Mask>
                     <ValidationMessage>A SHA-256 fingerprint must be 64 hexadecimal characters.</ValidationMessage>
                 </cert_sha256>
+                <ssh_hostkey_sha256 type="TextField">
+                    <Mask>/^SHA256:[A-Za-z0-9+\/]{43}$/</Mask>
+                    <ValidationMessage>An SSH host key fingerprint looks like SHA256: followed by 43 base64 characters.</ValidationMessage>
+                </ssh_hostkey_sha256>
                 <description type="DescriptionField"/>
             </device>
         </devices>
