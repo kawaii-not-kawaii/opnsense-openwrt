@@ -77,7 +77,7 @@ class _Parser(argparse.ArgumentParser):
 def _device(uuid):
     device = config.load_device(uuid)
     if not device.enabled:
-        raise OpenWrtError(INVALID, "device %s is disabled" % uuid)
+        raise OpenWrtError(INVALID, "access point %s is disabled" % uuid)
     return device
 
 

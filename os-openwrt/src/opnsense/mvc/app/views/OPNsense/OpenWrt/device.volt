@@ -24,8 +24,13 @@ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 #}
 
-<h2>{% if deviceName is not empty %}{{ deviceName|escape }}{% else %}{{ lang._('unknown device') }}{% endif %}</h2>
+<h2>{% if deviceName is not empty %}{{ deviceName|escape }}{% else %}{{ lang._('unknown access point') }}{% endif %}</h2>
 
+<style>
+    /* narrow screens: the tab bar scrolls sideways instead of wrapping out of the box */
+    #maintabs { overflow-x: auto; overflow-y: hidden; white-space: nowrap; display: flex; flex-wrap: nowrap; }
+    #maintabs > li { float: none; flex: 0 0 auto; }
+</style>
 <ul class="nav nav-tabs" data-tabs="tabs" id="maintabs">
     <li class="active"><a data-toggle="tab" href="#tab_overview">{{ lang._('Overview') }}</a></li>
     <li><a data-toggle="tab" href="#tab_radios">{{ lang._('Radios') }}</a></li>
@@ -38,29 +43,35 @@ POSSIBILITY OF SUCH DAMAGE.
         <div class="content-box-main">
             <div id="ov_error" class="alert alert-danger" style="display:none"></div>
             <div id="ov_body" style="display:none">
-                <table class="table table-condensed table-striped" id="ov_summary" style="max-width:40em">
-                    <tbody></tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-condensed table-striped" id="ov_summary" style="max-width:40em">
+                        <tbody></tbody>
+                    </table>
+                </div>
                 <h3>{{ lang._('Radios') }}</h3>
-                <table class="table table-condensed table-striped" id="ov_radios">
-                    <thead><tr>
-                        <th>{{ lang._('Radio') }}</th><th>{{ lang._('Band') }}</th>
-                        <th>{{ lang._('Channel') }}</th><th>{{ lang._('Width') }}</th>
-                        <th>{{ lang._('Power') }}</th><th>{{ lang._('State') }}</th>
-                        <th>{{ lang._('Clients') }}</th>
-                    </tr></thead>
-                    <tbody></tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-condensed table-striped" id="ov_radios">
+                        <thead><tr>
+                            <th>{{ lang._('Radio') }}</th><th>{{ lang._('Band') }}</th>
+                            <th>{{ lang._('Channel') }}</th><th>{{ lang._('Width') }}</th>
+                            <th>{{ lang._('Power') }}</th><th>{{ lang._('State') }}</th>
+                            <th>{{ lang._('Clients') }}</th>
+                        </tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
                 <h3>{{ lang._('Networks') }}</h3>
-                <table class="table table-condensed table-striped" id="ov_networks">
-                    <thead><tr>
-                        <th>{{ lang._('SSID') }}</th><th>{{ lang._('Radio') }}</th>
-                        <th>{{ lang._('Band') }}</th><th>{{ lang._('Encryption') }}</th>
-                        <th>{{ lang._('Hidden') }}</th><th>{{ lang._('State') }}</th>
-                        <th>{{ lang._('Interface') }}</th><th>{{ lang._('Clients') }}</th>
-                    </tr></thead>
-                    <tbody></tbody>
-                </table>
+                <div class="table-responsive">
+                    <table class="table table-condensed table-striped" id="ov_networks">
+                        <thead><tr>
+                            <th>{{ lang._('SSID') }}</th><th>{{ lang._('Radio') }}</th>
+                            <th>{{ lang._('Band') }}</th><th>{{ lang._('Encryption') }}</th>
+                            <th>{{ lang._('Hidden') }}</th><th>{{ lang._('State') }}</th>
+                            <th>{{ lang._('Interface') }}</th><th>{{ lang._('Clients') }}</th>
+                        </tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
             </div>
             <button class="btn btn-default" id="ov_refresh" type="button">
                 <i class="fa fa-refresh"></i> {{ lang._('Refresh') }}
@@ -87,26 +98,28 @@ POSSIBILITY OF SUCH DAMAGE.
     <div id="tab_clients" class="tab-pane fade in">
         <div class="content-box-main">
             <div id="cl_error" class="alert alert-danger" style="display:none"></div>
-            <table class="table table-condensed table-striped" id="cl_table">
-                <thead><tr>
-                    <th data-key="hostname">{{ lang._('Name') }}</th>
-                    <th data-key="mac">{{ lang._('MAC') }}</th>
-                    <th data-key="ipv4">{{ lang._('IPv4') }}</th>
-                    <th data-key="ipv6">{{ lang._('IPv6') }}</th>
-                    <th data-key="ssid">{{ lang._('Network') }}</th>
-                    <th data-key="band">{{ lang._('Band') }}</th>
-                    <th data-key="signal">{{ lang._('Signal') }}</th>
-                    <th data-key="rate_down_mbps">{{ lang._('Link down') }}</th>
-                    <th data-key="rate_up_mbps">{{ lang._('Link up') }}</th>
-                    <th data-key="standard">{{ lang._('Standard') }}</th>
-                    <th data-key="connected_s">{{ lang._('Connected') }}</th>
-                    <th data-key="use_down">{{ lang._('Usage down') }}</th>
-                    <th data-key="use_up">{{ lang._('Usage up') }}</th>
-                    <th data-key="bytes_down">{{ lang._('Total down') }}</th>
-                    <th data-key="bytes_up">{{ lang._('Total up') }}</th>
-                </tr></thead>
-                <tbody></tbody>
-            </table>
+            <div class="table-responsive">
+                <table class="table table-condensed table-striped" id="cl_table">
+                    <thead><tr>
+                        <th data-key="hostname">{{ lang._('Name') }}</th>
+                        <th data-key="mac">{{ lang._('MAC') }}</th>
+                        <th data-key="ipv4">{{ lang._('IPv4') }}</th>
+                        <th data-key="ipv6">{{ lang._('IPv6') }}</th>
+                        <th data-key="ssid">{{ lang._('Network') }}</th>
+                        <th data-key="band">{{ lang._('Band') }}</th>
+                        <th data-key="signal">{{ lang._('Signal') }}</th>
+                        <th data-key="rate_down_mbps">{{ lang._('Link down') }}</th>
+                        <th data-key="rate_up_mbps">{{ lang._('Link up') }}</th>
+                        <th data-key="standard">{{ lang._('Standard') }}</th>
+                        <th data-key="connected_s">{{ lang._('Connected') }}</th>
+                        <th data-key="use_down">{{ lang._('Usage down') }}</th>
+                        <th data-key="use_up">{{ lang._('Usage up') }}</th>
+                        <th data-key="bytes_down">{{ lang._('Total down') }}</th>
+                        <th data-key="bytes_up">{{ lang._('Total up') }}</th>
+                    </tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
             <p id="cl_empty" style="display:none">{{ lang._('No clients connected') }}</p>
             <span id="cl_loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
         </div>
@@ -122,7 +135,7 @@ POSSIBILITY OF SUCH DAMAGE.
                 </button>
                 <span id="sys_hostname_state"></span>
             </form>
-            <p class="text-muted">{{ lang._('1 to 63 letters, digits or hyphens; not starting or ending with a hyphen. The change is rolled back if the device stops answering.') }}</p>
+            <p class="text-muted">{{ lang._('1 to 63 letters, digits or hyphens; not starting or ending with a hyphen. The change is rolled back if the access point stops answering.') }}</p>
 
             <h3>{{ lang._('Restart') }}</h3>
             <button class="btn btn-warning" id="sys_wifi_restart" type="button">
@@ -134,12 +147,14 @@ POSSIBILITY OF SUCH DAMAGE.
             <span id="sys_action_state"></span>
 
             <h3>{{ lang._('Certificate') }}</h3>
-            <table class="table table-condensed table-striped" style="max-width:60em">
-                <tbody>
-                    <tr><th>{{ lang._('Certificate SHA-256') }}</th><td id="sys_cert"></td></tr>
-                    <tr><th>{{ lang._('SSH host key SHA-256') }}</th><td id="sys_hostkey"></td></tr>
-                </tbody>
-            </table>
+            <div class="table-responsive">
+                <table class="table table-condensed table-striped" style="max-width:60em">
+                    <tbody>
+                        <tr><th>{{ lang._('Certificate SHA-256') }}</th><td id="sys_cert"></td></tr>
+                        <tr><th>{{ lang._('SSH host key SHA-256') }}</th><td id="sys_hostkey"></td></tr>
+                    </tbody>
+                </table>
+            </div>
             <button class="btn btn-default" id="sys_trust" type="button">
                 <i class="fa fa-certificate"></i> {{ lang._('Trust new certificate') }}
             </button>
@@ -195,7 +210,7 @@ $(document).ready(function () {
     function showError(data) {
         var text = errorText[data.error] || (data.error ? data.error + ': ' + (data.message || '') : '');
         $('#ov_body').hide();
-        $('#ov_error').text(text || {{ lang._('No answer from the device')|json_encode }}).show();
+        $('#ov_error').text(text || {{ lang._('No answer from the access point')|json_encode }}).show();
     }
     function render(d) {
         var b = d.board || {}, sys = d.system || {}, mem = sys.memory || {};
@@ -417,7 +432,7 @@ $(document).ready(function () {
     };
 
     function wlError(data) {
-        if (!data) { return {{ lang._('No answer from the device')|json_encode }}; }
+        if (!data) { return {{ lang._('No answer from the access point')|json_encode }}; }
         if (data.error === 'BUSY') { return wlText.busy; }
         return errorText[data.error] || (data.error + ': ' + (data.message || ''));
     }
@@ -606,21 +621,21 @@ $(document).ready(function () {
         confirmed: {{ lang._('Confirmed')|json_encode }},
         unchanged: {{ lang._('Unchanged')|json_encode }},
         rolledBack: {{ lang._('Rolled back')|json_encode }},
-        busy: {{ lang._('Another change is waiting for confirmation on the device; try again in a minute')|json_encode }},
+        busy: {{ lang._('Another change is waiting for confirmation on the access point; try again in a minute')|json_encode }},
         failed: {{ lang._('Failed')|json_encode }},
         invalidName: {{ lang._('Use 1 to 63 letters, digits or hyphens, not starting or ending with a hyphen.')|json_encode }},
         cancel: {{ lang._('Cancel')|json_encode }},
         sending: {{ lang._('Sending…')|json_encode }},
         done: {{ lang._('Done')|json_encode }},
-        rebootTitle: {{ lang._('Reboot device')|json_encode }},
-        rebootAsk: {{ lang._('Reboot the device now? Wi-Fi and the network behind it are down for a few minutes.')|json_encode }},
+        rebootTitle: {{ lang._('Reboot access point')|json_encode }},
+        rebootAsk: {{ lang._('Reboot the access point now? Wi-Fi and the network behind it are down for a few minutes.')|json_encode }},
         wifiTitle: {{ lang._('Restart Wi-Fi')|json_encode }},
-        wifiAsk: {{ lang._('Restart Wi-Fi on the device now? All clients disconnect for a moment.')|json_encode }},
+        wifiAsk: {{ lang._('Restart Wi-Fi on the access point now? All clients disconnect for a moment.')|json_encode }},
         trustTitle: {{ lang._('Trust new certificate')|json_encode }},
         pinned: {{ lang._('Trusted certificate')|json_encode }},
-        offered: {{ lang._('Certificate the device presents now')|json_encode }},
-        sameCert: {{ lang._('The device presents the trusted certificate; nothing to change.')|json_encode }},
-        differs: {{ lang._('The certificate differs from the trusted one. Trust it only if you changed it on the device.')|json_encode }},
+        offered: {{ lang._('Certificate the access point presents now')|json_encode }},
+        sameCert: {{ lang._('The access point presents the trusted certificate; nothing to change.')|json_encode }},
+        differs: {{ lang._('The certificate differs from the trusted one. Trust it only if you changed it on the access point.')|json_encode }},
         trust: {{ lang._('Trust')|json_encode }},
         trusted: {{ lang._('New certificate trusted.')|json_encode }}
     };
@@ -783,7 +798,7 @@ $(document).ready(function () {
         standard: {{ lang._('Standard image')|json_encode }},
         custom: {{ lang._('Custom build')|json_encode }},
         extra: {{ lang._('extra packages')|json_encode }},
-        imageUnknown: {{ lang._('Not checked (no profile for this device)')|json_encode }},
+        imageUnknown: {{ lang._('Not checked (no profile for this access point)')|json_encode }},
         pkgUpdates: {{ lang._('Package updates')|json_encode }},
         noPkgUpdates: {{ lang._('All packages are up to date.')|json_encode }},
         package: {{ lang._('Package')|json_encode }},
@@ -853,9 +868,9 @@ $(document).ready(function () {
                 $tb.append($('<tr>').append($('<td>').text(val(u.name)), $('<td>').text(val(u.installed)),
                                             $('<td>').text(val(u.available))));
             });
-            $box.append($('<table class="table table-condensed table-striped">').append(
+            $box.append($('<div class="table-responsive">').append($('<table class="table table-condensed table-striped">').append(
                 $('<thead>').append($('<tr>').append($('<th>').text(upT.package), $('<th>').text(upT.installed),
-                                                     $('<th>').text(upT.available))), $tb));
+                                                     $('<th>').text(upT.available))), $tb)));
         }
         if ((pk.feeds_failed || []).length) {
             $box.append($('<p class="text-warning">').text(upT.feedsFailed + ': ' + pk.feeds_failed.join(', ')));

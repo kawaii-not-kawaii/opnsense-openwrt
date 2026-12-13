@@ -6,7 +6,7 @@ Targets: OPNsense 26.7 (FreeBSD 15.1, Python 3.13) and OpenWrt 25.12 (apk, rpcd,
 
 ## 1. Terms
 
-- **AP**: an OpenWrt device managed by the plugin.
+- **AP** (access point): an OpenWrt device managed by the plugin. The interface says "access point"; "clients" are the Wi-Fi stations connected to one.
 - **Device record**: one entry in the plugin's model (`config.xml`).
 - **Backend**: the Python program `openwrt.py` run through configd.
 - **Session**: an rpcd ubus session (`ubus_rpc_session` token).
@@ -145,7 +145,7 @@ The ACL file carries a version (`"description": "... v3"` today); setup always w
 
 Wireless state is read with `network.wireless status`. On OpenWrt 25.12 netifd's `network.wireless` is a ucode object that rejects arguments it does not declare, and uhttpd adds `ubus_rpc_session` to every call over HTTPS, so the call fails with ubus status 2 (`INVALID_ARGUMENT`); the backend then asks `luci-rpc getWirelessDevices`, which answers the same per-radio shape (plus iwinfo data) and accepts the extra argument. Older netifd answers the first call. Both answers include each interface's Wi-Fi `key`; fields are copied by name, so it never reaches the output. The same ucode restriction rules out `network.wireless up`/`down`, so Restart Wi-Fi (§7.3) runs `/sbin/wifi up` through rpcd `file exec`. rpcd checks exec as `session access` on scope `file`, function `exec`, objects matched with `fnmatch()` (`file.c`, `rpc_file_exec_run`): first against the canonical command path alone; if that is not granted and `params` was sent, against the path followed by each string parameter, joined by single spaces. The ACL grants only the string `/sbin/wifi up`, so the bare path fails and exactly these arguments pass; `/sbin/wifi` alone, `/sbin/wifi down`, `/sbin/wifi config` or extra arguments are refused. rpcd grants a scope's entries from the `read` or `write` table alike when the login holds that permission for the group (`session.c`, `rpc_login_setup_acl_file`); the entry lives under `write` because running it changes state, as in LuCI's own ACLs.
 
-## 5. Adding a device (setup)
+## 5. Adding an access point (setup)
 
 A stock OpenWrt root session over HTTP ubus has only the rights LuCI's ACL files grant: it may not write `/usr/share/rpcd/acl.d/` or the uci config `rpcd`. Setup therefore logs in once over SSH as root (dropbear allows root password login by default) and uses ubus only afterwards, as the restricted user.
 
@@ -168,7 +168,7 @@ A stock OpenWrt root session over HTTP ubus has only the rights LuCI's ACL files
 4. **Passing the root password**: the API controller writes it to a fresh file in `/var/run/openwrt/` (mode 0600) and passes only the file path to configd; the backend reads and deletes the file before connecting, and hands the password to ssh as described above. The root password is never logged, stored in the model or put on a command line.
 5. **Trust new certificate**: probe again, show the new fingerprint, save on confirmation (`openwrt.py trust-cert <uuid> <cert_sha256>` checks that a fresh probe still shows it, without logging in). Logged.
 6. **Manual fallback**: `docs/manual-setup.md` gives a shell script for the AP doing steps 3.1–3.4 and printing the password to paste into OPNsense.
-7. **Deleting a device** removes only the device record. The page tells the user how to remove the `opnsense` login from the AP.
+7. **Deleting an access point** removes only its record. The page tells the user how to remove the `opnsense` login from the AP.
 
 ## 6. Changing settings (apply with rollback)
 
@@ -295,15 +295,15 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 
 ## 12. Interface
 
-- **Menu**: Services › OpenWrt › Devices (`/ui/openwrt/devices`), Log File. The device page `/ui/openwrt/device/index/<uuid>` (OPNsense routes the third path part to an action, so `index` must be explicit) is reached from the Devices list (hidden menu entry for the ACL).
+- **Menu**: Services › OpenWrt › Access points (`/ui/openwrt/devices`; the URL, API and model paths keep the name `devices`), Log File. The device page `/ui/openwrt/device/index/<uuid>` (OPNsense routes the third path part to an action, so `index` must be explicit) is reached from the Access points list (hidden menu entry for the ACL).
 - **ACL**: `page-services-openwrt`, patterns `ui/openwrt/*`, `api/openwrt/*`.
-- **Devices**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; each enabled row has a **Set up** button (always offered: setup is safe to repeat and is how a newer ACL reaches an AP) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
-- **Device page** tabs:
+- **Access points**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; clicking anywhere on a row (except its buttons, checkbox, toggle and links) opens the access point page, like the name link; on narrow screens the grid scrolls sideways. Each enabled row has a **Set up** button (always offered: setup is safe to repeat and is how a newer ACL reaches an AP) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
+- **Access point page** (`/ui/openwrt/device/index/<uuid>`) tabs (tables scroll sideways on narrow screens):
   - **Overview**: model, firmware, uptime, load, memory, radios (band, channel, width, power, clients) and networks.
   - **Radios**, **Networks**: forms per section, one Save per section (§6), with a progress state "Applying… / Confirmed / Rolled back".
   - **Clients**: §8 table, sortable, 5 s refresh while visible.
   - **System**: hostname, Reboot, Restart Wi-Fi, update status with "Check now", certificate fingerprint with "Trust new certificate".
-- **Widget** `OpenWrt` (BaseTableWidget): one row per device: name, status, clients, update. Uses only `devices/overview`, so it never polls APs more than once a minute.
+- **Widget** `OpenWrt` (BaseTableWidget): one row per access point: name, status, clients, update. Uses only `devices/overview`, so it never polls APs more than once a minute.
 
 ## 13. Security
 

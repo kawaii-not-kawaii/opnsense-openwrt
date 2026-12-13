@@ -8,9 +8,9 @@ An OPNsense plugin (package `os-openwrt`) that manages OpenWrt access points. It
 - **Every change can undo itself.** Changes are applied with OpenWrt's rollback timer and confirmed only when the AP still answers.
 - **Light on the AP.** The plugin talks to an AP only while its page is open, plus one daily update check.
 
-## Devices and connection
+## Access points and connection
 
-- A list of devices, each added by hand by hostname or IP.
+- A list of access points, each added by hand by hostname or IP.
 - Transport: ubus JSON-RPC over HTTPS (`/ubus`, served by `uhttpd-mod-ubus` and `rpcd`, as used by LuCI). Nothing extra is installed on the AP.
 - TLS: OpenWrt uses a self-signed certificate. When a device is added, the plugin shows the certificate fingerprint and pins it after confirmation; any other certificate is refused until the user chooses "trust new certificate" (after a reset or certificate change).
 - Login: when adding a device the user enters the AP's root password once. The plugin creates a restricted rpcd user `opnsense` with a random password and an ACL file allowing only what the plugin needs, stores those credentials, and discards the root password. The ACL file is added to `/etc/sysupgrade.conf` so it survives firmware upgrades. A documented shell script does the same by hand as a fallback.
@@ -44,9 +44,9 @@ An OPNsense plugin (package `os-openwrt`) that manages OpenWrt access points. It
 
 ### Interface
 - Menu: **Services › OpenWrt**.
-- **Devices:** list with status (online), model, firmware, client count, update status; Add device.
-- **Device page** tabs: Overview, Radios, Networks, Clients, System (reboot, Wi-Fi restart, update check).
-- **Dashboard widget:** devices with status, client count and update availability.
+- **Access points:** list with status (online), model, firmware, client count, update status; Add access point; a click on a row opens its page.
+- **Access point page** tabs: Overview, Radios, Networks, Clients, System (reboot, Wi-Fi restart, update check).
+- **Dashboard widget:** access points with status, client count and update availability.
 
 ### Change log
 - One system log line per change, reboot and update check: device, setting, old → new value (Wi-Fi passwords logged only as "changed"), and the result (confirmed or rolled back).
@@ -69,7 +69,7 @@ Network interfaces, VLANs, firewall and packages (easy ways to lose access to an
 
 ## Build order
 
-1. **Read-only:** add a device (provisioning the restricted login, pinning the certificate), Overview, Clients (live usage, DHCP names), Devices list.
+1. **Read-only:** add an access point (provisioning the restricted login, pinning the certificate), Overview, Clients (live usage, DHCP names), Access points list.
 2. **Editing:** Radios, Networks with rollback; System actions; change log.
 3. **Updates:** daily check, standard-image or custom-build status, dashboard widget.
 4. **Packaging:** README, release, install.

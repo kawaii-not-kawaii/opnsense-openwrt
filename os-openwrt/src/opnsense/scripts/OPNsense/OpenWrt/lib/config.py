@@ -81,7 +81,7 @@ def _text(node, tag, default=""):
 def load_device(uuid, path=None):
     """Read one device record; raise OpenWrtError(INVALID) if unusable."""
     if not valid_uuid(uuid):
-        raise OpenWrtError(INVALID, "invalid device id")
+        raise OpenWrtError(INVALID, "invalid access point id")
     path = path or config_path()
     try:
         root = ET.parse(path).getroot()
@@ -94,7 +94,7 @@ def load_device(uuid, path=None):
             node = candidate
             break
     if node is None:
-        raise OpenWrtError(INVALID, "unknown device %s" % uuid)
+        raise OpenWrtError(INVALID, "unknown access point %s" % uuid)
 
     port_text = _text(node, "port") or "443"
     try:
@@ -102,10 +102,10 @@ def load_device(uuid, path=None):
     except ValueError:
         port = 0
     if not 1 <= port <= 65535:
-        raise OpenWrtError(INVALID, "device %s has an invalid port" % uuid)
+        raise OpenWrtError(INVALID, "access point %s has an invalid port" % uuid)
     host = _text(node, "host")
     if not host:
-        raise OpenWrtError(INVALID, "device %s has no host" % uuid)
+        raise OpenWrtError(INVALID, "access point %s has no host" % uuid)
 
     return Device(
         uuid=node.get("uuid"),

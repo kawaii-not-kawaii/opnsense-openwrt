@@ -19,7 +19,7 @@
                     <Required>Y</Required>
                     <Constraints>
                         <check001>
-                            <ValidationMessage>A device with this name already exists.</ValidationMessage>
+                            <ValidationMessage>An access point with this name already exists.</ValidationMessage>
                             <type>UniqueConstraint</type>
                         </check001>
                     </Constraints>

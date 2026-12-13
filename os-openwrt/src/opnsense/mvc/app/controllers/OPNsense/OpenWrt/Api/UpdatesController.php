@@ -53,7 +53,7 @@ class UpdatesController extends ApiControllerBase
         }
         // The id goes onto a command line: accept nothing but a UUID.
         if (!is_string($uuid) || !preg_match('/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/', $uuid)) {
-            return ['error' => 'INVALID', 'message' => 'invalid device id'];
+            return ['error' => 'INVALID', 'message' => 'invalid access point id'];
         }
         $result = json_decode((new Backend())->configdpRun('openwrt check-updates', [$uuid]), true);
         return is_array($result) ? $result : ['error' => 'INTERNAL', 'message' => 'no answer from the backend'];

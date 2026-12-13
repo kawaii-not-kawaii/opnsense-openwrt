@@ -135,7 +135,7 @@ class DevicesController extends ApiMutableModelControllerBase
         $node = $this->deviceNode($uuid);
         if ($node === null) {
             Config::getInstance()->unlock();
-            return self::failure('INVALID', 'the device was deleted meanwhile');
+            return self::failure('INVALID', 'the access point was deleted meanwhile');
         }
         foreach ($values as $field => $value) {
             $node->$field = $value;
@@ -213,7 +213,7 @@ class DevicesController extends ApiMutableModelControllerBase
         }
         $node = $this->deviceNode($uuid);
         if ($node === null) {
-            return self::failure('INVALID', gettext('Unknown device.'));
+            return self::failure('INVALID', gettext('Unknown access point.'));
         }
         $fp = self::fingerprint($this->request->getPost('cert_sha256', null, ''));
         if ($fp === null) {
@@ -282,7 +282,7 @@ class DevicesController extends ApiMutableModelControllerBase
             'password' => $data['password'],
             'cert_sha256' => $fp,
             'ssh_hostkey_sha256' => $hostkey,
-        ], sprintf('OpenWrt: set up device %s', $name));
+        ], sprintf('OpenWrt: set up access point %s', $name));
         unset($data['password']);
         if ($error !== null) {
             return $error;
@@ -307,7 +307,7 @@ class DevicesController extends ApiMutableModelControllerBase
         }
         $node = $this->deviceNode($uuid);
         if ($node === null) {
-            return self::failure('INVALID', gettext('Unknown device.'));
+            return self::failure('INVALID', gettext('Unknown access point.'));
         }
         $fp = self::fingerprint($this->request->getPost('cert_sha256', null, ''));
         if ($fp === null) {
@@ -323,7 +323,7 @@ class DevicesController extends ApiMutableModelControllerBase
         $error = $this->storeDevice(
             $uuid,
             ['cert_sha256' => $fp],
-            sprintf('OpenWrt: trust new certificate of device %s', (string)$node->name)
+            sprintf('OpenWrt: trust new certificate of access point %s', (string)$node->name)
         );
         if ($error !== null) {
             return $error;
