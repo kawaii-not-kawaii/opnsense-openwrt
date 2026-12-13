@@ -18,6 +18,7 @@ Subcommands:
                            password and is deleted before connecting
   trust-cert <uuid> <cert_sha256>
                            succeed if a fresh probe shows this fingerprint
+  clients <uuid>           connected stations with router-side names (issue #7)
   overview                 state, model, firmware, clients and update
                            summary of every device record (issue #5)
 """
@@ -34,6 +35,7 @@ from lib import config, ubus, updates  # noqa: E402
 from lib import changelog, setup  # noqa: E402  (issue #3: setup)
 from lib import overview  # noqa: E402  (issue #5: overview)
 from lib import status  # noqa: E402  (issue #6: status)
+from lib import clients  # noqa: E402  (issue #7: clients)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
 
@@ -47,7 +49,7 @@ class _Parser(argparse.ArgumentParser):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
                            "{version,probe-cert,board,status,check-updates,update-status,setup,trust-cert,"
-                           "overview} ...")
+                           "overview,clients} ...")
 
 
 def _device(uuid):
@@ -103,6 +105,18 @@ def _add_status_parser(sub):
     p.add_argument("uuid")
     p.set_defaults(func=cmd_status)
 # -- end of status --
+# -- clients (issue #7) --
+def cmd_clients(args):
+    device = _device(args.uuid)
+    with ubus.client_for(device, config.ensure_rundir()) as client:
+        return clients.collect(client)
+
+
+def _add_clients_parser(sub):
+    p = sub.add_parser("clients", add_help=False)
+    p.add_argument("uuid")
+    p.set_defaults(func=cmd_clients)
+# -- end of clients --
 # -- setup and trust-cert (issue #3, SPEC section 5) -----------------
 
 def cmd_setup(args):
@@ -191,6 +205,7 @@ def build_parser():
     _add_setup_parsers(sub)
     _add_overview_parsers(sub)
     _add_status_parser(sub)
+    _add_clients_parser(sub)
     return parser
 
 
