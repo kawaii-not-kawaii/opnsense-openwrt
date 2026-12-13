@@ -68,8 +68,22 @@ POSSIBILITY OF SUCH DAMAGE.
             <span id="ov_loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
         </div>
     </div>
-    <div id="tab_radios" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
-    <div id="tab_networks" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
+    {# -- wireless (issues #9, #10) -- #}
+    <div id="tab_radios" class="tab-pane fade in">
+        <div class="content-box-main">
+            <div id="wl_radios_error" class="alert alert-danger" style="display:none"></div>
+            <div id="wl_radios"></div>
+            <span class="wl-loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
+        </div>
+    </div>
+    <div id="tab_networks" class="tab-pane fade in">
+        <div class="content-box-main">
+            <div id="wl_networks_error" class="alert alert-danger" style="display:none"></div>
+            <div id="wl_networks"></div>
+            <span class="wl-loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
+        </div>
+    </div>
+    {# -- end of wireless -- #}
     <div id="tab_clients" class="tab-pane fade in">
         <div class="content-box-main">
             <div id="cl_error" class="alert alert-danger" style="display:none"></div>
@@ -360,6 +374,228 @@ $(document).ready(function () {
     clSync();
     // -- end of clients tab --
 
+    // -- wireless (issues #9, #10) --
+    // Radios and Networks tabs: one form per UCI section, saved with
+    // rollback (SPEC 6). Every text from the AP goes through .text()/.val().
+    var WL_TIMEOUT = 180000;    // the backend can take ~75 s on a rollback
+    var wlLoaded = false, wlBusy = 0;
+    var wlText = {
+        applying: {{ lang._('Applying…')|json_encode }},
+        confirmed: {{ lang._('Confirmed')|json_encode }},
+        unchanged: {{ lang._('Unchanged')|json_encode }},
+        rolledBack: {{ lang._('Rolled back: the AP stopped answering, the previous settings are back')|json_encode }},
+        busy: {{ lang._('Another change is in progress')|json_encode }},
+        invalid: {{ lang._('Please correct the marked fields')|json_encode }},
+        save: {{ lang._('Save')|json_encode }},
+        enabled: {{ lang._('Enabled')|json_encode }},
+        band: {{ lang._('Band')|json_encode }},
+        channel: {{ lang._('Channel')|json_encode }},
+        width: {{ lang._('Channel width')|json_encode }},
+        power: {{ lang._('Transmit power')|json_encode }},
+        country: {{ lang._('Country')|json_encode }},
+        driverDefault: {{ lang._('driver default')|json_encode }},
+        current: {{ lang._('current')|json_encode }},
+        ssid: {{ lang._('SSID')|json_encode }},
+        radio: {{ lang._('Radio')|json_encode }},
+        encryption: {{ lang._('Encryption')|json_encode }},
+        password: {{ lang._('Password')|json_encode }},
+        unchangedPh: {{ lang._('unchanged')|json_encode }},
+        show: {{ lang._('show')|json_encode }},
+        hide: {{ lang._('hide')|json_encode }},
+        hidden: {{ lang._('Hidden (do not broadcast the SSID)')|json_encode }},
+        noRadios: {{ lang._('No radios configured')|json_encode }},
+        noNetworks: {{ lang._('No access point networks configured')|json_encode }}
+    };
+    var wlEncLabel = {
+        'psk2': 'WPA2-PSK', 'psk-mixed': 'WPA/WPA2-PSK mixed', 'sae': 'WPA3-SAE',
+        'sae-mixed': 'WPA2-PSK/WPA3-SAE mixed', 'owe': 'OWE (open, encrypted)',
+        'none': {{ lang._('none (open)')|json_encode }}
+    };
+
+    function wlError(data) {
+        if (!data) { return {{ lang._('No answer from the device')|json_encode }}; }
+        if (data.error === 'BUSY') { return wlText.busy; }
+        return errorText[data.error] || (data.error + ': ' + (data.message || ''));
+    }
+    function wlGroup(label, control, name) {
+        return $('<div class="form-group">').attr('data-field', name || '').append(
+            $('<label class="col-sm-3 control-label">').text(label),
+            $('<div class="col-sm-6">').append(control, $('<span class="help-block wl-field-error">').hide()));
+    }
+    function wlSelect(name, options, current) {
+        // options: [[value, label]]; the current value is kept even if not offered
+        var sel = $('<select class="form-control">').attr('name', name), found = false;
+        $.each(options, function (i, o) {
+            if (o[0] === current) { found = true; }
+            sel.append($('<option>').val(o[0]).text(o[1]));
+        });
+        if (!found && current !== null && current !== undefined) {
+            sel.prepend($('<option>').val(current).text(current + ' (' + wlText.current + ')'));
+        }
+        sel.val(current === null || current === undefined ? '' : current);
+        return sel;
+    }
+    function wlCheckbox(name, checked) {
+        return $('<input type="checkbox">').attr('name', name).prop('checked', !!checked);
+    }
+    function wlForm(title, section, kind) {
+        var form = $('<form class="form-horizontal wl-form">').attr('data-section', section).attr('data-kind', kind);
+        form.append($('<h3>').text(title));
+        return form;
+    }
+    function wlFooter(form) {
+        form.append($('<div class="form-group">').append($('<div class="col-sm-offset-3 col-sm-6">').append(
+            $('<button type="submit" class="btn btn-primary">').text(wlText.save), ' ',
+            $('<span class="wl-state">'))));
+    }
+    function wlRadioForm(r) {
+        var c = r.choices || {}, form = wlForm(r.section, r.section, 'radio');
+        if (r.note) { form.append($('<div class="alert alert-info">').text(r.note)); }
+        form.append(wlGroup(wlText.enabled, wlCheckbox('enabled', r.enabled), 'enabled'));
+        form.append(wlGroup(wlText.band, $('<p class="form-control-static">').text(val(r.band))));
+        form.append(wlGroup(wlText.channel, wlSelect('channel', $.map(c.channels || [], function (ch) {
+            return [[ch.value, ch.value === 'auto' ? 'auto' : ch.value + (ch.mhz ? ' (' + ch.mhz + ' MHz)' : '')]];
+        }), r.channel), 'channel'));
+        form.append(wlGroup(wlText.width, wlSelect('htmode', $.map(c.htmodes || [], function (m) {
+            return [[m, m]];
+        }), r.htmode), 'htmode'));
+        form.append(wlGroup(wlText.power, wlSelect('txpower', [['', wlText.driverDefault]].concat(
+            $.map(c.txpowers || [], function (t) {
+                return [[t.value, t.dbm + ' dBm' + (typeof t.mw === 'number' ? ' (' + t.mw + ' mW)' : '')]];
+            })), r.txpower === null || r.txpower === undefined ? '' : String(r.txpower)), 'txpower'));
+        form.append(wlGroup(wlText.country, wlSelect('country', $.map(c.countries || [], function (k) {
+            return [[k.code, k.code + ' \u2013 ' + k.name]];
+        }), r.country), 'country'));
+        wlFooter(form);
+        return form;
+    }
+    function wlNetworkForm(n, encryptions) {
+        var title = val(n.ssid) + ' (' + n.section + ')', form = wlForm(title, n.section, 'network');
+        var key = $('<input type="password" class="form-control" autocomplete="new-password">').attr('name', 'key');
+        if (n.has_key) { key.attr('placeholder', wlText.unchangedPh); }
+        var toggle = $('<button type="button" class="btn btn-default">').text(wlText.show).click(function () {
+            var shown = key.attr('type') === 'text';
+            key.attr('type', shown ? 'password' : 'text');
+            $(this).text(shown ? wlText.show : wlText.hide);
+        });
+        form.append(wlGroup(wlText.enabled, wlCheckbox('enabled', n.enabled), 'enabled'));
+        form.append(wlGroup(wlText.ssid, $('<input type="text" class="form-control" maxlength="32">')
+            .attr('name', 'ssid').val(n.ssid || ''), 'ssid'));
+        form.append(wlGroup(wlText.radio, $('<p class="form-control-static">')
+            .text(val(n.device) + (n.band ? ' (' + n.band + ')' : ''))));
+        form.append(wlGroup(wlText.encryption, wlSelect('encryption', $.map(encryptions || [], function (e) {
+            return [[e, wlEncLabel[e] || e]];
+        }), n.encryption || 'none'), 'encryption'));
+        form.append(wlGroup(wlText.password, $('<div class="input-group">').append(key,
+            $('<span class="input-group-btn">').append(toggle)), 'key'));
+        form.append(wlGroup(wlText.hidden, wlCheckbox('hidden', n.hidden), 'hidden'));
+        wlFooter(form);
+        return form;
+    }
+    function wlRender(d) {
+        var radios = $('#wl_radios').empty(), nets = $('#wl_networks').empty();
+        $.each(d.radios || [], function (i, r) { radios.append(wlRadioForm(r)); });
+        if (!(d.radios || []).length) { radios.append($('<p>').text(wlText.noRadios)); }
+        $.each(d.networks || [], function (i, n) { nets.append(wlNetworkForm(n, d.encryptions)); });
+        if (!(d.networks || []).length) { nets.append($('<p>').text(wlText.noNetworks)); }
+    }
+    function wlLoad(after) {
+        $('.wl-loading').show();
+        $.ajax({url: '/api/openwrt/device/get_wireless/' + encodeURIComponent(uuid), dataType: 'json', timeout: 90000})
+            .done(function (data) {
+                if (data && !data.error) {
+                    $('#wl_radios_error, #wl_networks_error').hide();
+                    wlRender(data);
+                    wlLoaded = true;
+                } else {
+                    $('#wl_radios_error, #wl_networks_error').text(wlError(data)).show();
+                }
+            })
+            .fail(function () { $('#wl_radios_error, #wl_networks_error').text(errorText.UNREACHABLE).show(); })
+            .always(function () { $('.wl-loading').hide(); if (after) { after(); } });
+    }
+    function wlCollect(form) {
+        var data = {enabled: form.find('[name="enabled"]').prop('checked')};
+        if (form.attr('data-kind') === 'radio') {
+            $.each(['channel', 'htmode', 'txpower', 'country'], function (i, f) {
+                var el = form.find('[name="' + f + '"]');
+                if (el.length && (el.val() !== null && (el.val() !== '' || f === 'txpower'))) { data[f] = el.val(); }
+            });
+        } else {
+            data.ssid = form.find('[name="ssid"]').val();
+            data.encryption = form.find('[name="encryption"]').val();
+            data.hidden = form.find('[name="hidden"]').prop('checked');
+            var key = form.find('[name="key"]').val();
+            if (key !== '') { data.key = key; }    // blank keeps the current key
+        }
+        return data;
+    }
+    function wlState(form, text, cls) {
+        form.find('.wl-state').removeClass('text-success text-danger text-muted text-warning')
+            .addClass(cls || '').text(text);
+    }
+    $(document).on('submit', 'form.wl-form', function (e) {
+        e.preventDefault();
+        var form = $(this), section = form.attr('data-section'), kind = form.attr('data-kind');
+        var data = wlCollect(form);
+        form.find('.form-group').removeClass('has-error');
+        form.find('.wl-field-error').hide().text('');
+        form.find('input, select, button').prop('disabled', true);
+        wlState(form, wlText.applying, 'text-muted');
+        wlBusy++;
+        $.ajax({
+            url: '/api/openwrt/device/' + (kind === 'radio' ? 'set_radio/' : 'set_network/') +
+                encodeURIComponent(uuid) + '/' + encodeURIComponent(section),
+            type: 'POST', contentType: 'application/json', data: JSON.stringify(data),
+            dataType: 'json', timeout: WL_TIMEOUT
+        }).always(function (res, status) {
+            data = null;    // drop the typed key
+            wlBusy--;
+            var text, cls = 'text-danger';
+            if (status !== 'success' || !res) {
+                text = errorText.UNREACHABLE;
+            } else if (res.status === 'confirmed') {
+                text = wlText.confirmed; cls = 'text-success';
+            } else if (res.status === 'unchanged') {
+                text = wlText.unchanged; cls = 'text-muted';
+            } else if (res.error === 'ROLLED_BACK') {
+                text = wlText.rolledBack; cls = 'text-warning';
+            } else if (res.error === 'INVALID' && res.fields) {
+                text = wlText.invalid;
+            } else {
+                text = wlError(res);
+            }
+            var finish = function () {
+                var f = $('form.wl-form[data-kind="' + kind + '"]').filter(function () {
+                    return $(this).attr('data-section') === section;
+                });
+                if (!f.length) { f = form; }
+                f.find('input, select, button').prop('disabled', false);
+                f.find('[name="key"]').val('');
+                wlState(f, text, cls);
+            };
+            if (res && res.error === 'INVALID' && res.fields) {
+                // nothing changed on the AP: keep what the user typed
+                form.find('input, select, button').prop('disabled', false);
+                wlState(form, text, cls);
+                $.each(res.fields, function (name, msg) {
+                    form.find('.form-group').filter(function () { return $(this).attr('data-field') === name; }).addClass('has-error')
+                        .find('.wl-field-error').text(msg).show();
+                });
+            } else if (wlBusy === 0) {
+                wlLoad(finish);    // reload values after the save
+            } else {
+                finish();
+            }
+        });
+    });
+    $('#maintabs a[data-toggle="tab"]').on('shown.bs.tab', function (e) {
+        var target = $(e.target).attr('href');
+        if ((target === '#tab_radios' || target === '#tab_networks') && !wlLoaded && wlBusy === 0) {
+            wlLoad();
+        }
+    });
+    // -- end of wireless --
     // -- system tab (issues #11, #12) --
     var sysT = {
         applying: {{ lang._('Applying…')|json_encode }},

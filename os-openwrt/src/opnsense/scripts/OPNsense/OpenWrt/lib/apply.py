@@ -150,7 +150,15 @@ def normalize_changes(changes):
 
 
 def read_changes_file(path, rundir):
-    """Read and delete a JSON changes file that sits directly in rundir.
+    """Read and delete a JSON changes file that sits directly in rundir."""
+    data = read_run_file(path, rundir)
+    if isinstance(data, dict):
+        data = data.get("changes")
+    return normalize_changes(data)
+
+
+def read_run_file(path, rundir):
+    """Read, delete and parse a JSON file that sits directly in rundir.
 
     The file can hold a Wi-Fi key, so it is handled like setup's password
     file: a path outside rundir is refused and left alone, a file inside
@@ -190,9 +198,7 @@ def read_changes_file(path, rundir):
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise OpenWrtError(INVALID, "changes file is not JSON") from None
-    if isinstance(data, dict):
-        data = data.get("changes")
-    return normalize_changes(data)
+    return data
 
 
 # -- talking to the AP ------------------------------------------------------
