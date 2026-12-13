@@ -1,0 +1,88 @@
+# Test VM and end-to-end script
+
+A disposable OpenWrt x86-64 VM (same release as the access points) and `os-openwrt/tests/vm_e2e.sh`, which exercises the installed backend against it (SPEC 14.2). No Wi-Fi hardware is needed.
+
+## Danger: a stock OpenWrt image is a rogue router
+
+A stock image boots with LAN `192.168.1.1/24`, a DHCP server (dnsmasq) and IPv6 router advertisements (odhcpd). On a home LAN that breaks the network for every device. Never attach a stock image to your LAN. `os-openwrt/tests/vm_create.sh` therefore:
+
+1. edits the image before its first boot: `/etc/uci-defaults/99-oow-test` makes LAN a DHCP client, sets `dhcp.lan.ignore=1`, disables `dnsmasq` and `odhcpd`, sets the hostname `oow-test`;
+2. creates the VM with its network cable unplugged (`link_down=1`) and starts it;
+3. you plug the cable in (`linkup`) only after the first boot has finished, and check at once that the VM runs no DHCP server.
+
+## Create the VM
+
+Needs a Proxmox host with a bridge to the LAN, root SSH to it, `curl`, `sfdisk`, `e2fsck`, `resize2fs`, `openssl`, and an SSH key pair for root on that host (`/root/.ssh/id_rsa.pub`; the VM accepts it).
+
+```sh
+scp os-openwrt/tests/vm_create.sh root@<proxmox-host>:/root/
+ssh root@<proxmox-host>
+qm status <vm-id>                      # must say "does not exist"; pick a free id otherwise
+VMID=<vm-id> bash /root/vm_create.sh create
+```
+
+Variables (defaults in brackets): `VMID` [991], `NAME` [oow-test], `VERSION` [25.12.6], `BRIDGE` [vmbr0], `STORAGE` [local-lvm], `DISKSIZE` [512M], `PASSFILE` [/root/oow-test.pw], `SSHKEY` [/root/.ssh/id_rsa.pub].
+
+What `create` does: downloads `openwrt-<version>-x86-64-generic-ext4-combined.img.gz` from downloads.openwrt.org, verifies it against the release's `sha256sums`, grows the image to 512 MB (room for packages), mounts the root partition on a loop device and writes into it:
+
+- the `99-oow-test` first-boot script above;
+- the root password hash and `/etc/dropbear/authorized_keys` (your key);
+- `/usr/share/rpcd/acl.d/oow-test-root.json`, see "Root rights" below.
+
+It then creates VM `<vm-id>` (256 MB, 1 vCPU, SeaBIOS, virtio NIC on the bridge, disk on `STORAGE`, no autostart, tag `oow-test`) with the NIC link down, and prints the MAC address.
+
+The root password is generated on the Proxmox host into a root-only file (`PASSFILE`, mode 0600) and only its hash goes into the image. Do not print it or commit it.
+
+### Plug the cable in
+
+Wait about 40 seconds (first boot), then:
+
+```sh
+VMID=<vm-id> bash /root/vm_create.sh linkup
+```
+
+The VM now asks the LAN's DHCP server for an address. It has hostname `oow-test` and the MAC address printed by `create`.
+
+**Immediately** check that it serves no DHCP, from the Proxmox host (see the next section for the address):
+
+```sh
+ssh root@<vm-ip> 'pgrep -l dnsmasq; pgrep -l odhcpd; echo checked'     # must print only "checked"
+```
+
+If a process is listed, unplug it at once: `qm set <vm-id> --net0 virtio=<mac>,bridge=<bridge>,link_down=1`.
+
+### Find its address
+
+Look at the DHCP server's leases for the hostname `oow-test` or the MAC. On OPNsense with dnsmasq: `ssh root@<router> sh -s <<'E'` / `configctl dnsmasq list leases` / `E` (the root shell is csh: always pipe into `sh -s`). The address can change when the lease expires; a DHCP reservation for the MAC avoids that.
+
+### What the image already has
+
+The release image ships `uhttpd`, `uhttpd-mod-ubus`, `rpcd` and `luci-ssl`, so HTTPS on port 443 with a self-signed certificate works at first boot. Nothing had to be installed. If a future image lacks it: `apk add luci-ssl` on the VM, then `/etc/init.d/uhttpd restart`.
+
+### Root rights (test-only workaround)
+
+On stock OpenWrt 25.12.6, root over HTTP can only do what LuCI needs: root's session has file access only to the paths in `/usr/share/rpcd/acl.d/*.json`. The plugin's setup (SPEC 5) writes `/usr/share/rpcd/acl.d/opnsense.json`, edits the `rpcd` UCI config and runs `/etc/init.d/rpcd reload` as root, and a stock AP answers all three with permission denied (`ACL_DENIED` on `file write`). The VM therefore gets `oow-test-root.json`, which grants root exactly those three things. An access point without it needs the manual setup (`docs/manual-setup.md`) until the setup procedure is changed.
+
+## Run the end-to-end script
+
+The script runs on the OPNsense router with the plugin installed, and uses the installed backend `/usr/local/opnsense/scripts/OPNsense/OpenWrt/openwrt.py`. It never touches `/conf/config.xml`: it builds a temporary device record, points the backend at temporary paths (`OPENWRT_CONFIG`, `OPENWRT_RUNDIR`, `OPENWRT_UPDATES`, `OPENWRT_LOGFILE`) and deletes everything at the end, so no device record is left behind. The VM keeps the `opnsense` rpcd login, which a re-run replaces.
+
+Copy the root password to the router, then run the script (the password file is deleted by the script; do not echo the password):
+
+```sh
+ssh root@<proxmox-host> 'cat /root/oow-test.pw' | ssh root@<router> 'umask 077; cat > /tmp/oow.pw'
+ssh root@<router> sh -s -- <vm-ip> /tmp/oow.pw < os-openwrt/tests/vm_e2e.sh
+```
+
+Steps (one `PASS` or `FAIL` line each; exit status 0 only if all pass): `version`, `probe-cert` (64-hex fingerprint, subject, expiry), `setup` (returns `opnsense` login, pinned fingerprint, board; root password file consumed), `board` with the generated login, `check-updates <uuid>` and `update-status` (needs internet access from the router), and the restricted login: `uci get system` is allowed, while `uci get network`, `file read /etc/passwd` and `file exec` are refused with `ACL_DENIED`. Run it twice to check idempotency: the second `setup` must pass and leave one `opnsense` login.
+
+Later tickets extend the script with settings changes and a forced rollback.
+
+## Destroy and recreate
+
+```sh
+qm stop <vm-id>; qm destroy <vm-id> --purge
+rm -rf /var/tmp/oow-image             # downloaded image and work files
+```
+
+Then create it again as above (the password file is reused, so the router's copy step is unchanged). Remove the old host key if the address is reused: `ssh-keygen -R <vm-ip>`. Never reuse the VM id of a machine you did not create for this purpose.
