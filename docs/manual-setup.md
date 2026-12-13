@@ -17,7 +17,7 @@ mkdir -p /usr/share/rpcd/acl.d
 cat > "$ACL" <<'EOF'
 {
   "opnsense": {
-    "description": "OPNsense os-openwrt plugin v1",
+    "description": "OPNsense os-openwrt plugin v2",
     "read": {
       "ubus": {
         "session": ["access"],
@@ -34,7 +34,7 @@ cat > "$ACL" <<'EOF'
     },
     "write": {
       "ubus": {
-        "uci": ["set", "revert", "apply", "confirm", "rollback"],
+        "uci": ["set", "delete", "revert", "apply", "confirm", "rollback"],
         "network.wireless": ["up", "down"],
         "system": ["reboot"]
       },

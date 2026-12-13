@@ -75,7 +75,18 @@ To test a working copy instead of the installed package, copy `os-openwrt/src/op
 
 Steps (one `PASS` or `FAIL` line each; exit status 0 only if all pass): `version`; `probe-cert` (64-hex fingerprint, subject, expiry); `probe` (also the SSH host key fingerprints); `setup` with a wrong host key fingerprint (`HOSTKEY_CHANGED`, root password file consumed); `setup` over SSH (returns `opnsense` login, both fingerprints, board; while it runs, `ps -axwwe` is sampled and must never show the root password; no askpass or known_hosts file is left and neither log nor output holds the password); `board` with the generated login; `setup` again (idempotent: a new password that works); `check-updates <uuid>` and `update-status` (needs internet access from the router); and the restricted login: `uci get system` is allowed, while `uci get network`, `file read /etc/passwd` and `file exec` are refused with `ACL_DENIED`. After a run the VM has exactly one `opnsense` login section (`uci -X show rpcd` on the VM).
 
-Later tickets extend the script with settings changes and a forced rollback.
+## Apply with rollback
+
+`os-openwrt/tests/vm_e2e_apply.sh` tests SPEC 6 against the VM. It needs the `opnsense` rpcd login on the VM (from `vm_e2e.sh`'s setup or `docs/manual-setup.md`) and a file on the router with its password (deleted by the script). Steps: `system.hostname` to `<hostname>-2` confirmed, the same value again `unchanged`, back to `<hostname>` confirmed, change log lines. With `OOW_ROLLBACK=1` it then changes the hostname to `<hostname>-rb` while the VM drops the router's packets: the backend must answer `ROLLED_BACK` after about 75 s and the old hostname must be back.
+
+The drop comes from `os-openwrt/tests/vm_block.sh`, which runs on the VM: it waits until the hostname is the trigger name, drops the router's address in its own nftables table `oowblock` for 70 s (longer than the 45 s verify window, so rpcd's 60 s timer fires), then removes the table. It gives up after 400 s if the trigger never comes. Arm it from the Proxmox host just before the run (`<router-ip>` is the router's address on the VM's LAN):
+
+```sh
+ssh root@<proxmox-host> "ssh root@<vm-ip> 'cat > /tmp/vm_block.sh; setsid sh /tmp/vm_block.sh <router-ip> oow-test-rb 70 400 </dev/null >/tmp/vm_block.log 2>&1 &'" < os-openwrt/tests/vm_block.sh
+ssh root@<router> 'env OOW_ROLLBACK=1 sh -s -- <vm-ip> /tmp/oow-rpcd.pw' < os-openwrt/tests/vm_e2e_apply.sh
+```
+
+`OOW_PROG=<path>` runs another copy of the backend instead of the installed one, for example the work tree's `src/opnsense/scripts/OPNsense/OpenWrt` copied to the router's `/tmp`. Afterwards `nft list tables` on the VM must not show `oowblock`.
 
 ## Destroy and recreate
 

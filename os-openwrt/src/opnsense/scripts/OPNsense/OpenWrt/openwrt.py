@@ -24,6 +24,11 @@ Subcommands:
   clients <uuid>           connected stations with router-side names (issue #7)
   overview                 state, model, firmware, clients and update
                            summary of every device record (issue #5)
+  apply <uuid> <changes-file>
+                           apply settings with rpcd's rollback timer (SPEC 6);
+                           the file (JSON list of [config, section, option,
+                           value], directly in the run dir) is read and
+                           deleted first
 """
 
 import argparse
@@ -38,6 +43,7 @@ from lib import config, ubus, updates  # noqa: E402
 from lib import changelog, setup  # noqa: E402  (issue #3: setup)
 from lib import overview  # noqa: E402  (issue #5: overview)
 from lib import status  # noqa: E402  (issue #6: status)
+from lib import apply  # noqa: E402  (issue #8: apply)
 from lib import clients  # noqa: E402  (issue #7: clients)
 from lib.errors import INTERNAL, INVALID, OpenWrtError  # noqa: E402
 
@@ -52,7 +58,7 @@ class _Parser(argparse.ArgumentParser):
         # Only reached for --help; keep stdout JSON-only.
         raise OpenWrtError(INVALID, "usage: openwrt.py "
                            "{version,probe,probe-cert,board,status,check-updates,update-status,setup,"
-                           "trust-cert,overview,clients} ...")
+                           "trust-cert,overview,clients,apply} ...")
 
 
 def _device(uuid):
@@ -205,6 +211,21 @@ def _add_overview_parsers(sub):
 
 # -- end of overview --------------------------------------------------------
 
+# -- apply (issue #8) --
+def cmd_apply(args):
+    # Read and delete the changes file first (it can hold a Wi-Fi key).
+    rundir = config.ensure_rundir()
+    changes = apply.read_changes_file(args.changes_file, rundir)
+    return apply.apply_changes(_device(args.uuid), changes, rundir)
+
+
+def _add_apply_parser(sub):
+    p = sub.add_parser("apply", add_help=False)
+    p.add_argument("uuid")
+    p.add_argument("changes_file")
+    p.set_defaults(func=cmd_apply)
+# -- end of apply --
+
 
 def build_parser():
     parser = _Parser(prog="openwrt.py", add_help=False)
@@ -234,6 +255,7 @@ def build_parser():
     _add_setup_parsers(sub)
     _add_overview_parsers(sub)
     _add_status_parser(sub)
+    _add_apply_parser(sub)  # issue #8
     _add_clients_parser(sub)
     return parser
 
