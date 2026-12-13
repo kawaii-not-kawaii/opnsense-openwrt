@@ -157,8 +157,11 @@ class OverviewTest(unittest.TestCase):
         d = self.run_overview([self.dev(U_ONLINE, ap, "A"),
                                self.dev(U_DOWN, None, "B")])["devices"]
         self.assertEqual(d[U_ONLINE]["update"], {
-            "release": "update", "latest": "25.12.1", "image": "custom",
-            "packages": 2, "checked": "2026-01-01T00:00:00Z", "error": None})
+            "release": "update", "latest": "25.12.1", "latest_stable": None,
+            "image": "custom", "extra": 1, "packages": 2,
+            "checked": "2026-01-01T00:00:00Z", "error": None,
+            "message": None})
+        self.assertEqual(d[U_DOWN]["update"]["message"], "m")
         self.assertEqual(d[U_DOWN]["update"]["error"], "UNREACHABLE")
         self.assertIsNone(d[U_DOWN]["update"]["release"])
 

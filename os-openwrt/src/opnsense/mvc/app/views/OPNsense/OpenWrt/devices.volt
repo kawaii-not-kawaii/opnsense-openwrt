@@ -75,11 +75,15 @@ POSSIBILITY OF SUCH DAMAGE.
             checking: '{{ lang._('Checking...') }}',
             setupAgain: '{{ lang._('Set up again') }}',
             refresh: '{{ lang._('Refresh') }}',
-            updateAvailable: '{{ lang._('Update available') }}',
-            newSeries: '{{ lang._('New release series') }}',
+            updateTo: '{{ lang._('Update') }}',
+            newSeries: '{{ lang._('New series') }}',
             upToDate: '{{ lang._('Up to date') }}',
             packageUpdates: '{{ lang._('package updates') }}',
-            customImage: '{{ lang._('custom image') }}',
+            packageUpdate: '{{ lang._('package update') }}',
+            standardImage: '{{ lang._('Standard image') }}',
+            customBuild: '{{ lang._('Custom build') }}',
+            extra: '{{ lang._('extra') }}',
+            notChecked: '{{ lang._('Not checked') }}',
             checkFailed: '{{ lang._('Check failed') }}',
             lastChecked: '{{ lang._('Last checked') }}',
             deleteTitle: '{{ lang._('Delete device') }}',
@@ -111,29 +115,60 @@ POSSIBILITY OF SUCH DAMAGE.
             }
         }
 
-        function updateText(u) {
+        /* update summary -> {text, cls, second, title}; plain strings, escaped by the caller */
+        function updateInfo(u) {
             if (!u) {
-                return '';
+                return {text: T.notChecked, cls: 'text-muted'};
             }
+            const title = u.checked ? T.lastChecked + ': ' + u.checked : '';
             if (u.error) {
-                return T.checkFailed;
+                return {text: T.checkFailed + ': ' + u.error, cls: 'text-danger', title: u.message || title};
             }
-            const parts = [];
+            if (u.release === 'error') {
+                return {text: T.checkFailed, cls: 'text-danger', title: title};
+            }
+            let text = '', cls = 'text-muted';
             if (u.release === 'update') {
-                parts.push(T.updateAvailable + (u.latest ? ' (' + u.latest + ')' : ''));
+                text = T.updateTo + ': ' + (u.latest || '');
+                cls = 'text-warning';
             } else if (u.release === 'new-series') {
-                parts.push(T.newSeries);
+                const major = String(u.latest_stable || '').split('.')[0];
+                text = T.newSeries + ': ' + (major ? major + '.x' : '');
+                cls = 'text-info';
             }
-            if (u.packages) {
-                parts.push(u.packages + ' ' + T.packageUpdates);
+            const n = typeof u.packages === 'number' ? u.packages : 0;
+            if (n > 0) {
+                const pk = n + ' ' + (n === 1 ? T.packageUpdate : T.packageUpdates);
+                text = text ? text + ', ' + pk : pk;
+                cls = cls === 'text-muted' ? 'text-warning' : cls;
             }
-            if (u.image === 'custom') {
-                parts.push(T.customImage);
+            if (!text) {
+                if (u.release === 'current' || u.packages === 0) {
+                    text = T.upToDate;
+                    cls = 'text-success';
+                } else {
+                    text = T.notChecked;
+                }
             }
-            if (!parts.length && u.release === 'current') {
-                parts.push(T.upToDate);
+            let second = '';
+            if (u.image === 'standard') {
+                second = T.standardImage;
+            } else if (u.image === 'custom') {
+                second = T.customBuild + (typeof u.extra === 'number' ? ' (' + u.extra + ' ' + T.extra + ')' : '');
             }
-            return parts.join(', ');
+            return {text: text, cls: cls, second: second, title: title};
+        }
+
+        function updateCell(u) {
+            const i = updateInfo(u);
+            const $c = $('<span>').append($('<span>').addClass(i.cls).text(i.text));
+            if (i.second) {
+                $c.append('<br>').append($('<small class="text-muted">').text(i.second));
+            }
+            if (i.title) {
+                $c.attr('title', i.title);
+            }
+            return $c.prop('outerHTML');
         }
 
         function loadOverview() {
@@ -492,7 +527,7 @@ POSSIBILITY OF SUCH DAMAGE.
                     model: cellFormatter(function (o) { return textCell(o.model); }),
                     firmware: cellFormatter(function (o) { return textCell(o.firmware); }),
                     clients: cellFormatter(function (o) { return textCell(o.clients); }),
-                    update: cellFormatter(function (o) { return textCell(updateText(o.update)); })
+                    update: cellFormatter(function (o) { return updateCell(o.update); })
                 }
             }
         });
