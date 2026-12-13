@@ -41,7 +41,8 @@ class JavaScriptSyntax(unittest.TestCase):
             self.check(fh.read(), ".mjs")
 
     def test_volt_pages(self):
-        for name in ("devices.volt", "device.volt"):
+        for name in ("devices.volt", "device.volt", "clients.volt",
+                     "clients_table.volt"):
             with self.subTest(name):
                 source = volt_script(os.path.join(VIEWS, name))
                 self.assertTrue(source.strip())

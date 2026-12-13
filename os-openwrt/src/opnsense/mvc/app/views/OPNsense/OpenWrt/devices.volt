@@ -537,7 +537,15 @@ POSSIBILITY OF SUCH DAMAGE.
                     }),
                     model: cellFormatter(function (o) { return textCell(o.model); }),
                     firmware: cellFormatter(function (o) { return textCell(o.firmware); }),
-                    clients: cellFormatter(function (o) { return textCell(o.clients); }),
+                    /* the count opens the access point page on its Clients tab */
+                    clients: function (column, row) {
+                        const o = overview[row.uuid];
+                        if (o && typeof o.clients === 'number') {
+                            return $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(row.uuid) + '#clients')
+                                .text(o.clients).prop('outerHTML');
+                        }
+                        return cellFormatter(function (x) { return textCell(x.clients); })(column, row);
+                    },
                     update: cellFormatter(function (o) { return updateCell(o.update); })
                 }
             }

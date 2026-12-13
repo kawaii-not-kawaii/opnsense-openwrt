@@ -4,6 +4,7 @@
             <Devices order="10" VisibleName="Access points" url="/ui/openwrt/devices">
                 <Device VisibleName="Access point" url="/ui/openwrt/device/*" visibility="hidden"/>
             </Devices>
+            <Clients order="20" VisibleName="Clients" url="/ui/openwrt/clients"/>
             <Log order="100" VisibleName="Log File" url="/ui/diagnostics/log/core/openwrt"/>
         </OpenWrt>
     </Services>
