@@ -2,6 +2,7 @@
     <page-services-openwrt>
         <name>Services: OpenWrt</name>
         <patterns>
+            <pattern>ui/openwrt/devices</pattern>
             <pattern>ui/openwrt/*</pattern>
             <pattern>api/openwrt/*</pattern>
         </patterns>

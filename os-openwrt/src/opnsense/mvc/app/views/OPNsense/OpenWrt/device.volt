@@ -30,6 +30,19 @@ POSSIBILITY OF SUCH DAMAGE.
     /* narrow screens: the tab bar scrolls sideways instead of wrapping out of the box */
     #maintabs { overflow-x: auto; overflow-y: hidden; white-space: nowrap; display: flex; flex-wrap: nowrap; }
     #maintabs > li { float: none; flex: 0 0 auto; }
+    /* the tab content keeps off the box border */
+    #maintabs + .tab-content > .tab-pane > .content-box-main { padding: 15px; }
+    #maintabs + .tab-content .content-box-main > h3:first-child,
+    #maintabs + .tab-content .content-box-main > div > form:first-child > h3:first-child { margin-top: 0; }
+    /* wide tables scroll sideways inside the box at every width, not only on phones */
+    #maintabs + .tab-content .table-responsive { overflow-x: auto; }
+    /* a password field and its show button stay together (the theme caps input widths) */
+    /* a checkbox lines up with its label (the label has the padding of a text field) */
+    .wl-form .form-group > div > input[type="checkbox"] { margin-top: 9px; }
+    .wl-form .input-group { display: flex; }
+    .wl-form .input-group > .form-control { flex: 1 1 auto; min-width: 0; }
+    .wl-form .input-group > .input-group-btn { width: auto; }
+    #sys_cert, #sys_hostkey { word-break: break-all; }
 </style>
 <ul class="nav nav-tabs" data-tabs="tabs" id="maintabs">
     <li class="active"><a data-toggle="tab" href="#tab_overview">{{ lang._('Overview') }}</a></li>
@@ -135,7 +148,7 @@ POSSIBILITY OF SUCH DAMAGE.
                 </button>
                 <span id="sys_hostname_state"></span>
             </form>
-            <p class="text-muted">{{ lang._('1 to 63 letters, digits or hyphens; not starting or ending with a hyphen. The change is rolled back if the access point stops answering.') }}</p>
+            <p class="help-block">{{ lang._('1 to 63 letters, digits or hyphens; not starting or ending with a hyphen. The change is rolled back if the access point stops answering.') }}</p>
 
             <h3>{{ lang._('Restart') }}</h3>
             <button class="btn btn-warning" id="sys_wifi_restart" type="button">
@@ -184,6 +197,17 @@ $(document).ready(function () {
     };
     var uuid = {{ deviceUuid|json_encode }};
     var dash = '\u2013';
+    var nb = '\u00a0';    // between a number and its unit: they never wrap apart
+    var bandNames = {'2g': '2.4\u00a0GHz', '5g': '5\u00a0GHz', '6g': '6\u00a0GHz', '60g': '60\u00a0GHz'};
+
+    function band(b) {
+        return bandNames[b] || val(b);
+    }
+    // ISO time from the backend, shown in the browser's locale and time zone
+    function localTime(s) {
+        var d = s ? new Date(s) : null;
+        return d && !isNaN(d.getTime()) ? d.toLocaleString() : val(s);
+    }
 
     function val(v) {
         return (v === null || v === undefined || v === '') ? dash : String(v);
@@ -194,13 +218,13 @@ $(document).ready(function () {
     function humanUptime(s) {
         if (typeof s !== 'number') { return dash; }
         var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-        if (d > 0) { return d + 'd ' + h + 'h ' + m + 'm'; }
-        if (h > 0) { return h + 'h ' + m + 'm'; }
-        return m + 'm ' + Math.floor(s % 60) + 's';
+        if (d > 0) { return d + 'd' + nb + h + 'h' + nb + m + 'm'; }
+        if (h > 0) { return h + 'h' + nb + m + 'm'; }
+        return m + 'm' + nb + Math.floor(s % 60) + 's';
     }
     function humanBytes(b) {
         if (typeof b !== 'number') { return dash; }
-        return (b / 1048576).toFixed(0) + ' MiB';
+        return (b / 1048576).toFixed(0) + nb + 'MiB';
     }
     function row(cells) {
         var tr = $('<tr>');
@@ -240,13 +264,13 @@ $(document).ready(function () {
             }
             var state = !r.enabled ? {{ lang._('disabled')|json_encode }}
                 : (r.up ? {{ lang._('up')|json_encode }} : {{ lang._('down')|json_encode }});
-            radios.append(row([r.section, val(r.band), channel, val(r.width),
-                typeof r.txpower_live === 'number' ? r.txpower_live + ' dBm' : dash,
+            radios.append(row([r.section, band(r.band), channel, val(r.width),
+                typeof r.txpower_live === 'number' ? r.txpower_live + nb + 'dBm' : dash,
                 state, val(r.clients)]));
         });
         var nets = $('#ov_networks tbody').empty();
         $.each(d.networks || [], function (i, n) {
-            nets.append(row([val(n.ssid), val(n.radio), val(n.band), val(n.encryption),
+            nets.append(row([val(n.ssid), val(n.radio), band(n.band), wlEncLabel[n.encryption] || val(n.encryption),
                 yesNo(n.hidden),
                 n.enabled ? {{ lang._('enabled')|json_encode }} : {{ lang._('disabled')|json_encode }},
                 val(n.ifname), val(n.clients)]));
@@ -280,13 +304,13 @@ $(document).ready(function () {
         if (typeof bps !== 'number') { return dash; }
         var bits = bps * 8, units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'], i = 0;
         while (bits >= 1000 && i < units.length - 1) { bits /= 1000; i++; }
-        return (i === 0 ? bits.toFixed(0) : bits.toFixed(bits < 10 ? 2 : 1)) + ' ' + units[i];
+        return (i === 0 ? bits.toFixed(0) : bits.toFixed(bits < 10 ? 2 : 1)) + nb + units[i];
     }
     function humanSize(b) {
         if (typeof b !== 'number') { return dash; }
         var units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'], i = 0;
         while (b >= 1024 && i < units.length - 1) { b /= 1024; i++; }
-        return (i === 0 ? b.toFixed(0) : b.toFixed(1)) + ' ' + units[i];
+        return (i === 0 ? b.toFixed(0) : b.toFixed(1)) + nb + units[i];
     }
     function humanDuration(s) {
         if (typeof s !== 'number') { return dash; }
@@ -333,12 +357,12 @@ $(document).ready(function () {
         });
         var body = $('#cl_table tbody').empty();
         $.each(rows, function (i, c) {
-            var rate = function (v) { return typeof v === 'number' ? v + ' Mbit/s' : dash; };
+            var rate = function (v) { return typeof v === 'number' ? v + nb + 'Mbit/s' : dash; };
             body.append(row([val(c.hostname), c.mac, val(c.ipv4), (c.ipv6 || []).join(', ') || dash,
-                val(c.ssid), val(c.band),
-                typeof c.signal === 'number' ? c.signal + ' dBm' : dash,
+                val(c.ssid), band(c.band),
+                typeof c.signal === 'number' ? c.signal + nb + 'dBm' : dash,
                 rate(c.rate_down_mbps), rate(c.rate_up_mbps),
-                val(c.standard) + (typeof c.width_mhz === 'number' ? ' / ' + c.width_mhz + ' MHz' : ''),
+                val(c.standard) + (typeof c.width_mhz === 'number' ? ' / ' + c.width_mhz + nb + 'MHz' : ''),
                 humanDuration(c.connected_s),
                 humanRate(c.use_down), humanRate(c.use_up),
                 humanSize(c.bytes_down), humanSize(c.bytes_up)]));
@@ -468,10 +492,11 @@ $(document).ready(function () {
             $('<span class="wl-state">'))));
     }
     function wlRadioForm(r) {
-        var c = r.choices || {}, form = wlForm(r.section, r.section, 'radio');
+        var c = r.choices || {};
+        var form = wlForm(r.section + (r.band ? ' (' + band(r.band) + ')' : ''), r.section, 'radio');
         if (r.note) { form.append($('<div class="alert alert-info">').text(r.note)); }
         form.append(wlGroup(wlText.enabled, wlCheckbox('enabled', r.enabled), 'enabled'));
-        form.append(wlGroup(wlText.band, $('<p class="form-control-static">').text(val(r.band))));
+        form.append(wlGroup(wlText.band, $('<p class="form-control-static">').text(band(r.band))));
         form.append(wlGroup(wlText.channel, wlSelect('channel', $.map(c.channels || [], function (ch) {
             return [[ch.value, ch.value === 'auto' ? 'auto' : ch.value + (ch.mhz ? ' (' + ch.mhz + ' MHz)' : '')]];
         }), r.channel), 'channel'));
@@ -501,7 +526,7 @@ $(document).ready(function () {
         form.append(wlGroup(wlText.ssid, $('<input type="text" class="form-control" maxlength="32">')
             .attr('name', 'ssid').val(n.ssid || ''), 'ssid'));
         form.append(wlGroup(wlText.radio, $('<p class="form-control-static">')
-            .text(val(n.device) + (n.band ? ' (' + n.band + ')' : ''))));
+            .text(val(n.device) + (n.band ? ' (' + band(n.band) + ')' : ''))));
         form.append(wlGroup(wlText.encryption, wlSelect('encryption', $.map(encryptions || [], function (e) {
             return [[e, wlEncLabel[e] || e]];
         }), n.encryption || 'none'), 'encryption'));
@@ -820,7 +845,7 @@ $(document).ready(function () {
         }
         if (entry.error) {
             $box.append($('<p class="text-danger">').text(upT.failed + ': ' + sysErrorText(entry.error)));
-            if (entry.checked) { $box.append($('<p class="text-muted">').text(upT.lastCheck + ': ' + entry.checked)); }
+            if (entry.checked) { $box.append($('<p class="text-muted">').text(upT.lastCheck + ': ' + localTime(entry.checked))); }
             return;
         }
         var rel = entry.release || {}, img = entry.image || {}, pk = entry.packages || {};
@@ -851,15 +876,15 @@ $(document).ready(function () {
             $img = $('<span class="text-muted">').text(upT.imageUnknown);
         }
         upRow($dl, upT.image, $img);
-        upRow($dl, upT.lastCheck, $('<span>').text(val(entry.checked)));
+        upRow($dl, upT.lastCheck, $('<span>').text(localTime(entry.checked)));
         $box.append($dl);
 
-        $box.append($('<h4>').text(upT.pkgUpdates));
+        var list = pk.updates || [];
+        $box.append($('<h4>').text(upT.pkgUpdates + (list.length ? ' (' + list.length + ')' : '')));
         if (pk.status === 'error') {
             $box.append($('<p>').append(upSectionError(pk)));
             return;
         }
-        var list = pk.updates || [];
         if (!list.length) {
             $box.append($('<p class="text-muted">').text(upT.noPkgUpdates));
         } else {

@@ -295,15 +295,15 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 
 ## 12. Interface
 
-- **Menu**: Services › OpenWrt › Access points (`/ui/openwrt/devices`; the URL, API and model paths keep the name `devices`), Log File. The device page `/ui/openwrt/device/index/<uuid>` (OPNsense routes the third path part to an action, so `index` must be explicit) is reached from the Access points list (hidden menu entry for the ACL).
-- **ACL**: `page-services-openwrt`, patterns `ui/openwrt/*`, `api/openwrt/*`.
-- **Access points**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; clicking anywhere on a row (except its buttons, checkbox, toggle and links) opens the access point page, like the name link; on narrow screens the grid scrolls sideways. Each enabled row has a **Set up** button (always offered: setup is safe to repeat and is how a newer ACL reaches an AP) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
-- **Access point page** (`/ui/openwrt/device/index/<uuid>`) tabs (tables scroll sideways on narrow screens):
+- **Menu**: Services › OpenWrt › Access points (`/ui/openwrt/devices`; the URL, API and model paths keep the name `devices`), Log File. The device page `/ui/openwrt/device/index/<uuid>` (OPNsense routes the third path part to an action, so `index` must be explicit) is reached from the Access points list (a hidden menu entry nested under Access points, so the menu shows Access points as the current page).
+- **ACL**: `page-services-openwrt`, patterns `ui/openwrt/devices`, `ui/openwrt/*`, `api/openwrt/*`. The first pattern is there for the landing page: OPNsense sends a user without the dashboard to the first page pattern of their privileges, and `ui/openwrt/*` alone would make that `/ui/openwrt`, which does not exist.
+- **Access points**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; clicking anywhere on a row (except its buttons, checkbox, toggle and links) opens the access point page, like the name link; on narrow screens the grid scrolls sideways. Times ("Last checked") are shown in the browser's locale and time zone. Each enabled row has a **Set up** button (always offered: setup is safe to repeat and is how a newer ACL reaches an AP) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
+- **Access point page** (`/ui/openwrt/device/index/<uuid>`) tabs (wide tables scroll sideways inside the box; bands are shown as 2.4 / 5 / 6 / 60 GHz, encryption by name, e.g. WPA2-PSK; a number and its unit never wrap apart):
   - **Overview**: model, firmware, uptime, load, memory, radios (band, channel, width, power, clients) and networks.
   - **Radios**, **Networks**: forms per section, one Save per section (§6), with a progress state "Applying… / Confirmed / Rolled back".
   - **Clients**: §8 table, sortable, 5 s refresh while visible.
   - **System**: hostname, Reboot, Restart Wi-Fi, update status with "Check now", certificate fingerprint with "Trust new certificate".
-- **Widget** `OpenWrt` (BaseTableWidget): one row per access point: name, status, clients, update. Uses only `devices/overview`, so it never polls APs more than once a minute.
+- **Widget** `OpenWrt` (BaseTableWidget): one row per access point: name (linking to its access point page), status, clients, update. Uses only `devices/overview`, so it never polls APs more than once a minute.
 
 ## 13. Security
 

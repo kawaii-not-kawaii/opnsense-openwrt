@@ -63,7 +63,10 @@ export default class OpenWrt extends BaseTableWidget {
             return;
         }
 
-        const devices = Object.values(data.devices).sort(
+        // keyed by uuid: the key links the row to the access point page
+        const devices = Object.entries(data.devices).map(
+            ([uuid, d]) => Object.assign({}, d, {uuid: uuid})
+        ).sort(
             (a, b) => String(a.name).localeCompare(String(b.name))
         );
         if (devices.length === 0) {
@@ -155,7 +158,8 @@ export default class OpenWrt extends BaseTableWidget {
     buildRow(d) {
         const status = this.statusInfo(d.status);
         const upd = this.updateInfo(d.update);
-        const link = $('<a>').attr('href', '/ui/openwrt/devices').text(d.name || '');
+        const link = $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(d.uuid))
+            .text(d.name || '');
         const clients = (d.clients === null || d.clients === undefined) ? '-' : d.clients;
         return [
             this.html(link),
