@@ -97,7 +97,45 @@ POSSIBILITY OF SUCH DAMAGE.
             <span id="cl_loading" style="display:none"><i class="fa fa-spinner fa-spin"></i></span>
         </div>
     </div>
-    <div id="tab_system" class="tab-pane fade in"><p>{{ lang._('Coming soon') }}</p></div>
+    {# -- system (issues #11, #12) -- #}
+    <div id="tab_system" class="tab-pane fade in">
+        <div class="content-box-main">
+            <h3>{{ lang._('Hostname') }}</h3>
+            <form class="form-inline" id="sys_hostname_form" onsubmit="return false;">
+                <input type="text" class="form-control" id="sys_hostname" maxlength="63" autocomplete="off">
+                <button class="btn btn-primary" id="sys_hostname_save" type="button">
+                    <i class="fa fa-save"></i> {{ lang._('Save') }}
+                </button>
+                <span id="sys_hostname_state"></span>
+            </form>
+            <p class="text-muted">{{ lang._('1 to 63 letters, digits or hyphens; not starting or ending with a hyphen. The change is rolled back if the device stops answering.') }}</p>
+
+            <h3>{{ lang._('Restart') }}</h3>
+            <button class="btn btn-warning" id="sys_wifi_restart" type="button">
+                <i class="fa fa-refresh"></i> {{ lang._('Restart Wi-Fi') }}
+            </button>
+            <button class="btn btn-danger" id="sys_reboot" type="button">
+                <i class="fa fa-power-off"></i> {{ lang._('Reboot') }}
+            </button>
+            <span id="sys_action_state"></span>
+
+            <h3>{{ lang._('Certificate') }}</h3>
+            <table class="table table-condensed table-striped" style="max-width:60em">
+                <tbody>
+                    <tr><th>{{ lang._('Certificate SHA-256') }}</th><td id="sys_cert"></td></tr>
+                    <tr><th>{{ lang._('SSH host key SHA-256') }}</th><td id="sys_hostkey"></td></tr>
+                </tbody>
+            </table>
+            <button class="btn btn-default" id="sys_trust" type="button">
+                <i class="fa fa-certificate"></i> {{ lang._('Trust new certificate') }}
+            </button>
+            <span id="sys_cert_state"></span>
+
+            <h3>{{ lang._('Updates') }}</h3>
+            <div id="sys_updates"><p class="text-muted">{{ lang._('Update status will appear here.') }}</p></div>
+        </div>
+    </div>
+    {# -- end of system -- #}
 </div>
 
 {% if deviceUuid is not empty %}
@@ -321,6 +359,176 @@ $(document).ready(function () {
     });
     clSync();
     // -- end of clients tab --
+
+    // -- system tab (issues #11, #12) --
+    var sysT = {
+        applying: {{ lang._('Applying…')|json_encode }},
+        confirmed: {{ lang._('Confirmed')|json_encode }},
+        unchanged: {{ lang._('Unchanged')|json_encode }},
+        rolledBack: {{ lang._('Rolled back')|json_encode }},
+        busy: {{ lang._('Another change is waiting for confirmation on the device; try again in a minute')|json_encode }},
+        failed: {{ lang._('Failed')|json_encode }},
+        invalidName: {{ lang._('Use 1 to 63 letters, digits or hyphens, not starting or ending with a hyphen.')|json_encode }},
+        cancel: {{ lang._('Cancel')|json_encode }},
+        sending: {{ lang._('Sending…')|json_encode }},
+        done: {{ lang._('Done')|json_encode }},
+        rebootTitle: {{ lang._('Reboot device')|json_encode }},
+        rebootAsk: {{ lang._('Reboot the device now? Wi-Fi and the network behind it are down for a few minutes.')|json_encode }},
+        wifiTitle: {{ lang._('Restart Wi-Fi')|json_encode }},
+        wifiAsk: {{ lang._('Restart Wi-Fi on the device now? All clients disconnect for a moment.')|json_encode }},
+        trustTitle: {{ lang._('Trust new certificate')|json_encode }},
+        pinned: {{ lang._('Trusted certificate')|json_encode }},
+        offered: {{ lang._('Certificate the device presents now')|json_encode }},
+        sameCert: {{ lang._('The device presents the trusted certificate; nothing to change.')|json_encode }},
+        differs: {{ lang._('The certificate differs from the trusted one. Trust it only if you changed it on the device.')|json_encode }},
+        trust: {{ lang._('Trust')|json_encode }},
+        trusted: {{ lang._('New certificate trusted.')|json_encode }}
+    };
+    var sysHostLoaded = false, sysRecord = null;
+    var AJAX_LONG = 170000;    // above the backend's rollback wait (about two minutes)
+
+    function sysFp(fp) {
+        return fp ? String(fp).toUpperCase().replace(/(..)(?=.)/g, '$1:') : dash;
+    }
+    function sysErrorText(data) {
+        if (data && data.error === 'BUSY') { return sysT.busy; }
+        if (data && data.error === 'INVALID') { return data.message || sysT.invalidName; }
+        if (data && data.error) { return errorText[data.error] || (data.error + ': ' + (data.message || '')); }
+        return sysT.failed;
+    }
+    function sysPost(path, data, timeout) {
+        return $.ajax({url: '/api/openwrt/' + path + encodeURIComponent(uuid), type: 'POST',
+                       data: data || {}, dataType: 'json', timeout: timeout || 70000});
+    }
+    function sysState($el, kind, text) {
+        $el.empty().append($('<span>').addClass(kind).text(' ' + text));
+    }
+    function sysConfirm(title, message, label, cssClass, onYes) {
+        BootstrapDialog.show({
+            type: BootstrapDialog.TYPE_WARNING,
+            title: title,
+            message: $('<p>').text(message),
+            buttons: [{label: sysT.cancel, action: function (dlg) { dlg.close(); }},
+                      {label: label, cssClass: cssClass, action: function (dlg) { dlg.close(); onYes(); }}]
+        });
+    }
+
+    // hostname: prefilled from the live status, saved through apply with rollback
+    function sysLoadHostname() {
+        if (sysHostLoaded) { return; }
+        $.ajax({url: '/api/openwrt/device/status/' + encodeURIComponent(uuid), dataType: 'json'})
+            .done(function (d) {
+                if (d && d.board && d.board.hostname && !sysHostLoaded) {
+                    sysHostLoaded = true;
+                    $('#sys_hostname').val(d.board.hostname);
+                }
+            });
+    }
+    $('#sys_hostname_save').click(function () {
+        var name = $.trim($('#sys_hostname').val()), $state = $('#sys_hostname_state');
+        if (!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name)) {
+            sysState($state, 'text-danger', sysT.invalidName);
+            return;
+        }
+        var $btn = $(this).prop('disabled', true);
+        sysState($state, 'text-info', sysT.applying);
+        sysPost('device/set_hostname/', {hostname: name}, AJAX_LONG)
+            .done(function (d) {
+                if (d && d.status === 'confirmed') {
+                    sysState($state, 'text-success', sysT.confirmed);
+                    $('#sys_hostname').val(name);
+                } else if (d && d.status === 'unchanged') {
+                    sysState($state, 'text-muted', sysT.unchanged);
+                } else if (d && d.error === 'ROLLED_BACK') {
+                    sysState($state, 'text-danger', sysT.rolledBack + ': ' + sysErrorText(d));
+                } else {
+                    sysState($state, 'text-danger', sysErrorText(d));
+                }
+            })
+            .fail(function () { sysState($state, 'text-danger', sysT.failed); })
+            .always(function () { $btn.prop('disabled', false); });
+    });
+
+    // reboot and Wi-Fi restart, each behind a confirmation
+    function sysAction(path, $btn) {
+        var $state = $('#sys_action_state');
+        $('#sys_reboot, #sys_wifi_restart').prop('disabled', true);
+        sysState($state, 'text-info', sysT.sending);
+        sysPost(path)
+            .done(function (d) {
+                if (d && d.status === 'ok') { sysState($state, 'text-success', sysT.done); }
+                else { sysState($state, 'text-danger', sysErrorText(d)); }
+            })
+            .fail(function () { sysState($state, 'text-danger', sysT.failed); })
+            .always(function () { $('#sys_reboot, #sys_wifi_restart').prop('disabled', false); });
+    }
+    $('#sys_reboot').click(function () {
+        sysConfirm(sysT.rebootTitle, sysT.rebootAsk, {{ lang._('Reboot')|json_encode }}, 'btn-danger',
+            function () { sysAction('device/reboot/'); });
+    });
+    $('#sys_wifi_restart').click(function () {
+        sysConfirm(sysT.wifiTitle, sysT.wifiAsk, {{ lang._('Restart Wi-Fi')|json_encode }}, 'btn-warning',
+            function () { sysAction('device/wifi_restart/'); });
+    });
+
+    // certificate: pinned values from the device record; trust = probe, confirm, trust_cert
+    function sysLoadRecord() {
+        $.ajax({url: '/api/openwrt/devices/get_device/' + encodeURIComponent(uuid), dataType: 'json'})
+            .done(function (rec) {
+                sysRecord = rec && rec.device ? rec.device : null;
+                $('#sys_cert').text(sysFp(sysRecord ? sysRecord.cert_sha256 : null));
+                $('#sys_hostkey').text(sysRecord && sysRecord.ssh_hostkey_sha256 ? sysRecord.ssh_hostkey_sha256 : dash);
+            });
+    }
+    $('#sys_trust').click(function () {
+        var $state = $('#sys_cert_state'), $btn = $(this);
+        if (!sysRecord) { sysLoadRecord(); return; }
+        $btn.prop('disabled', true);
+        sysState($state, 'text-info', sysT.sending);
+        $.ajax({url: '/api/openwrt/devices/probe_cert', type: 'POST', dataType: 'json', timeout: 70000,
+                data: {host: sysRecord.host, port: sysRecord.port}})
+            .done(function (cert) {
+                $state.empty();
+                if (!cert || cert.error || !cert.sha256) { sysState($state, 'text-danger', sysErrorText(cert)); return; }
+                var pinned = String(sysRecord.cert_sha256 || '').toLowerCase();
+                if (pinned === cert.sha256) {
+                    sysState($state, 'text-muted', sysT.sameCert);
+                    return;
+                }
+                var $body = $('<div>').append(
+                    $('<dl class="dl-horizontal">').append(
+                        $('<dt>').text(sysT.pinned), $('<dd>').text(sysFp(pinned)),
+                        $('<dt>').text(sysT.offered), $('<dd>').text(sysFp(cert.sha256))),
+                    $('<p class="text-danger">').text(sysT.differs));
+                BootstrapDialog.show({
+                    type: BootstrapDialog.TYPE_WARNING,
+                    title: sysT.trustTitle,
+                    message: $body,
+                    buttons: [{label: sysT.cancel, action: function (dlg) { dlg.close(); }},
+                              {label: sysT.trust, cssClass: 'btn-warning', action: function (dlg) {
+                                  dlg.close();
+                                  sysState($state, 'text-info', sysT.sending);
+                                  sysPost('devices/trust_cert/', {cert_sha256: cert.sha256})
+                                      .done(function (d) {
+                                          if (d && d.result === 'ok') {
+                                              sysState($state, 'text-success', sysT.trusted);
+                                              sysLoadRecord();
+                                          } else {
+                                              sysState($state, 'text-danger', sysErrorText(d));
+                                          }
+                                      })
+                                      .fail(function () { sysState($state, 'text-danger', sysT.failed); });
+                              }}]
+                });
+            })
+            .fail(function () { sysState($state, 'text-danger', sysT.failed); })
+            .always(function () { $btn.prop('disabled', false); });
+    });
+    $('#maintabs a[href="#tab_system"]').on('shown.bs.tab', function () {
+        sysLoadHostname();
+        sysLoadRecord();
+    });
+    // -- end of system tab --
 });
 </script>
 {% endif %}

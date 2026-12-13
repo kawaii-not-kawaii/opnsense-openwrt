@@ -6,4 +6,11 @@
             <pattern>api/openwrt/*</pattern>
         </patterns>
     </page-services-openwrt>
+    <page-services-openwrt-log>
+        <name>Services: OpenWrt: Log File</name>
+        <patterns>
+            <pattern>ui/diagnostics/log/core/openwrt/*</pattern>
+            <pattern>api/diagnostics/log/core/openwrt/*</pattern>
+        </patterns>
+    </page-services-openwrt-log>
 </acl>

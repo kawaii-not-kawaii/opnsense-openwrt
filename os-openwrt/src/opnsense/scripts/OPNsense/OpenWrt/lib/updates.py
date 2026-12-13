@@ -28,14 +28,9 @@ try:
 except ImportError:  # not FreeBSD (unit tests on another OS)
     fcntl = None
 
-try:
-    import syslog
-except ImportError:
-    syslog = None
-
 import urllib3
 
-from . import config, ubus
+from . import changelog, config, ubus
 from .errors import INVALID, UNREACHABLE, UBUS_ERROR, OpenWrtError
 
 BASE_URL = "https://downloads.openwrt.org"
@@ -484,16 +479,9 @@ def check_device(device, rundir, fetcher, now=None):
 
 
 def log_check(name, code):
-    """SPEC section 10 line; no-op where syslog does not exist."""
-    if syslog is None:
-        return
-    try:
-        syslog.openlog("openwrt", 0, syslog.LOG_LOCAL4)
-        syslog.syslog(syslog.LOG_INFO, "device=%s action=update-check "
-                      "result=%s" % (name, "ok" if code is None
-                                     else "error:" + code))
-    except Exception:  # noqa: BLE001  logging must not break the check
-        pass
+    """SPEC section 10 line (changelog writes syslog or OPENWRT_LOGFILE)."""
+    changelog.log(name, "update-check", "",
+                  "ok" if code is None else "error:" + code)
 
 
 # -- updates.json ------------------------------------------------------------
