@@ -94,6 +94,13 @@ POSSIBILITY OF SUCH DAMAGE.
         let overview = {};          /* uuid -> overview row */
         let overviewLoaded = false;
         let overviewChecked = '';
+        let gridLoaded = false;     /* the grid's first load is done */
+
+        /* ISO time from the backend, shown in the browser's locale and time zone */
+        function localTime(s) {
+            const d = s ? new Date(s) : null;
+            return d && !isNaN(d.getTime()) ? d.toLocaleString() : (s || '');
+        }
 
         function statusOf(row) {
             return overview[row.uuid] ? overview[row.uuid].status : undefined;
@@ -119,7 +126,7 @@ POSSIBILITY OF SUCH DAMAGE.
             if (!u) {
                 return {text: T.notChecked, cls: 'text-muted'};
             }
-            const title = u.checked ? T.lastChecked + ': ' + u.checked : '';
+            const title = u.checked ? T.lastChecked + ': ' + localTime(u.checked) : '';
             if (u.error) {
                 return {text: T.checkFailed + ': ' + u.error, cls: 'text-danger', title: u.message || title};
             }
@@ -178,8 +185,12 @@ POSSIBILITY OF SUCH DAMAGE.
                     overview = data.devices;
                     overviewLoaded = true;
                     overviewChecked = data.checked || '';
-                    $('#overview-checked').text(overviewChecked ? T.lastChecked + ': ' + overviewChecked : '');
-                    $('#grid-devices').bootgrid('reload');
+                    $('#overview-checked').text(overviewChecked ? T.lastChecked + ': ' + localTime(overviewChecked) : '');
+                    /* a load still running paints with the new data anyway; reloading
+                       now would cancel it (and log "Data Load Response Blocked") */
+                    if (gridLoaded) {
+                        $('#grid-devices').bootgrid('reload');
+                    }
                 }
             });
         }
@@ -549,6 +560,9 @@ POSSIBILITY OF SUCH DAMAGE.
             }
         });
 
+        $('#grid-devices').on('loaded.rs.jquery.bootgrid', function () {
+            gridLoaded = true;
+        });
         $('#overview-refresh').on('click', loadOverview);
         loadOverview();
     });
@@ -556,7 +570,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 <div class="content-box" style="padding: 0.5em 1em;">
     <button id="overview-refresh" type="button" class="btn btn-xs btn-default"><span class="fa fa-fw fa-refresh"></span> {{ lang._('Refresh') }}</button>
-    <small id="overview-checked" class="text-muted"></small>
+    <small id="overview-checked" class="text-muted" style="margin-left: 0.5em;"></small>
 </div>
 <style>
     #grid-devices-box tbody tr, #grid-devices-box .tabulator-row { cursor: pointer; }
@@ -569,7 +583,7 @@ POSSIBILITY OF SUCH DAMAGE.
             <th data-column-id="uuid" data-type="string" data-identifier="true" data-visible="false">{{ lang._('ID') }}</th>
             <th data-column-id="enabled" data-width="6em" data-type="string" data-formatter="rowtoggle">{{ lang._('Enabled') }}</th>
             <th data-column-id="name" data-type="string" data-formatter="name_link">{{ lang._('Name') }}</th>
-            <th data-column-id="host" data-type="string">{{ lang._('Host') }}</th>
+            <th data-column-id="host" data-type="string" data-min-width="110">{{ lang._('Host') }}</th>
             <th data-column-id="status" data-width="12em" data-sortable="false" data-formatter="status">{{ lang._('Status') }}</th>
             <th data-column-id="model" data-sortable="false" data-formatter="model">{{ lang._('Model') }}</th>
             <th data-column-id="firmware" data-width="9em" data-sortable="false" data-formatter="firmware">{{ lang._('Firmware') }}</th>
