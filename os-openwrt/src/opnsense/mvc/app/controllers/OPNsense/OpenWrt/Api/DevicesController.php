@@ -282,4 +282,20 @@ class DevicesController extends ApiMutableModelControllerBase
         }
         return ['result' => 'ok', 'cert_sha256' => $fp];
     }
+
+    /* -- overview (issue #5, SPEC section 11) -------------------------- */
+
+    /**
+     * GET: {"devices": {uuid: {name, host, enabled, status, model,
+     * firmware, clients, update}}, "checked": time}. configd caches the
+     * answer for 60 seconds, so the grid and the widget never poll the APs
+     * more often than that.
+     */
+    public function overviewAction()
+    {
+        /* up to four waves of 6 seconds per four devices, plus slack */
+        return self::backend('overview', [], 120);
+    }
+
+    /* -- end of overview ------------------------------------------------ */
 }
