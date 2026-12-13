@@ -157,6 +157,10 @@ scripts: {
 service configd restart >/dev/null 2>&1 || true
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json /var/lib/php/tmp/opnsense_acl_cache.json >/dev/null 2>&1 || true
 rm -rf /tmp/opnsense_*cache* >/dev/null 2>&1 || true
+# Drop the compiled pages: Volt recompiles only a source newer than its
+# compiled copy, and packaged files keep their commit time, which can be
+# older than a page viewed before the upgrade.
+rm -f /var/lib/php/cache/*_views_opnsense_openwrt_* >/dev/null 2>&1 || true
 # Regenerate the syslog-ng config so the f_local_openwrt filter (the change
 # log, SPEC section 10) takes effect: rebuild the template, restart syslog-ng.
 /usr/local/sbin/configctl template reload OPNsense/Syslog >/dev/null 2>&1 || true
@@ -168,6 +172,7 @@ EOD
 service configd restart >/dev/null 2>&1 || true
 rm -f /tmp/opnsense_menu_cache.xml /tmp/opnsense_acl_cache.json /var/lib/php/tmp/opnsense_acl_cache.json >/dev/null 2>&1 || true
 rm -rf /tmp/opnsense_*cache* >/dev/null 2>&1 || true
+rm -f /var/lib/php/cache/*_views_opnsense_openwrt_* >/dev/null 2>&1 || true
 /usr/local/sbin/configctl template reload OPNsense/Syslog >/dev/null 2>&1 || true
 /usr/local/sbin/configctl syslog restart >/dev/null 2>&1 || true
 EOD
