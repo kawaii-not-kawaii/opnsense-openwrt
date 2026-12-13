@@ -33,12 +33,14 @@ POSSIBILITY OF SUCH DAMAGE.
     One table per page.
 #}
 <style>
+    /* the wide table scrolls sideways inside its box at every width */
+    .owc-scroll { overflow-x: auto; }
     #owc_table th { cursor: pointer; white-space: nowrap; }
     #owc_table .owc-ap { display: none; }
     #owc_table.owc-show-ap .owc-ap { display: table-cell; }
 </style>
 <div id="owc_error" class="alert alert-danger" style="display:none"></div>
-<div class="table-responsive">
+<div class="table-responsive owc-scroll">
     <table class="table table-condensed table-striped" id="owc_table">
         <thead><tr>
             <th data-key="hostname">{{ lang._('Name') }}</th>
