@@ -73,7 +73,6 @@ POSSIBILITY OF SUCH DAMAGE.
             invalid: '{{ lang._('Invalid record') }}',
             error: '{{ lang._('Error') }}',
             checking: '{{ lang._('Checking...') }}',
-            setupAgain: '{{ lang._('Set up again') }}',
             refresh: '{{ lang._('Refresh') }}',
             updateTo: '{{ lang._('Update') }}',
             newSeries: '{{ lang._('New series') }}',
@@ -462,12 +461,13 @@ POSSIBILITY OF SUCH DAMAGE.
                     classname: 'fa fa-fw fa-key',
                     title: T.setup,
                     sequence: 10,
-                    /* offered while not set up or when the login stopped working */
+                    /* offered on every enabled device: running setup again is safe and
+                       is how a newer plugin's ACL reaches an AP that still answers
+                       with the old one (on OpenWrt 25.12 that looks Online, with
+                       empty Wi-Fi data, rather than ACL_DENIED) */
                     filter: function (cell) {
                         const row = cell && cell.getData ? cell.getData() : {};
-                        const status = statusOf(row);
-                        return !overviewLoaded || status === undefined ||
-                            ['not-set-up', 'AUTH_FAILED', 'ACL_DENIED'].indexOf(status) !== -1;
+                        return statusOf(row) !== 'disabled';
                     }
                 },
                 trust_cert: {

@@ -297,7 +297,7 @@ Each live endpoint runs one configd action (`configctl openwrt <action> <uuid> .
 
 - **Menu**: Services › OpenWrt › Devices (`/ui/openwrt/devices`), Log File. The device page `/ui/openwrt/device/<uuid>` is reached from the Devices list (hidden menu entry for the ACL).
 - **ACL**: `page-services-openwrt`, patterns `ui/openwrt/*`, `api/openwrt/*`.
-- **Devices**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; each row has a **Set up** button (shown while not set up, or on Login rejected / Permissions out of date) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
+- **Devices**: grid with name, host, status (Online / Offline / Certificate changed / Login rejected / Permissions out of date / Not set up / Disabled / Invalid record), model, firmware, clients, update. Add creates the record; each enabled row has a **Set up** button (always offered: setup is safe to repeat and is how a newer ACL reaches an AP) that opens the setup dialog (§5), and a **Trust new certificate** button on Certificate changed.
 - **Device page** tabs:
   - **Overview**: model, firmware, uptime, load, memory, radios (band, channel, width, power, clients) and networks.
   - **Radios**, **Networks**: forms per section, one Save per section (§6), with a progress state "Applying… / Confirmed / Rolled back".
