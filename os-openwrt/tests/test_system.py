@@ -92,6 +92,27 @@ class SystemBase(unittest.TestCase):
             return []
 
 
+def assert_exec_limited(test, client):
+    """Only "/sbin/wifi up" may run: rpcd checks the bare path, then the
+    path with its arguments, against the ACL's "file" entries."""
+    for command, params in (("/bin/sh", ["-c", "id"]),
+                            ("/etc/init.d/rpcd", ["reload"]),
+                            ("/sbin/wifi2", ["up"]),
+                            ("/sbin/wifi", None),
+                            ("/sbin/wifi", []),
+                            ("/sbin/wifi", ["config"]),
+                            ("/sbin/wifi", ["down"]),
+                            ("/sbin/wifi", ["up", "radio0"])):
+        args = {"command": command}
+        if params is not None:
+            args["params"] = params
+        with test.assertRaises(OpenWrtError) as ctx:
+            client.call("file", "exec", args)
+        test.assertEqual(ctx.exception.code, "ACL_DENIED", args)
+    test.assertEqual(client.call("file", "exec", {
+        "command": "/sbin/wifi", "params": ["up"]}), {"code": 0})
+
+
 class SystemActionsTestCase(SystemBase):
 
     def test_set_hostname_confirmed_through_apply(self):
@@ -135,16 +156,34 @@ class SystemActionsTestCase(SystemBase):
         self.assertEqual(self.log(),
                          ["device=Living room action=reboot result=ok"])
 
-    def test_wifi_restart_calls_down_then_up(self):
+    def test_wifi_restart_runs_sbin_wifi(self):
         rc, out = self.cli("wifi-restart", DEVICE_UUID)
         self.assertEqual((rc, out), (0, {"status": "ok"}))
-        order = [(p[1], p[2]) for p in self._calls()
-                 if p[1] == "network.wireless"]
-        self.assertEqual(order, [("network.wireless", "down"),
-                                 ("network.wireless", "up")])
+        self.assertEqual(self.ap.calls("file", "exec"),
+                         [{"command": "/sbin/wifi", "params": ["up"]}])
+        self.assertEqual(self.ap.wifi_runs, [["up"]])
+        self.assertEqual([p for p in self._calls()
+                          if p[1] == "network.wireless"], [])
         self.assertEqual(self.log(),
                          ["device=Living room action=wifi-restart "
                           "result=ok"])
+
+    def test_wifi_restart_failing_script_is_an_error(self):
+        self.ap.wifi_exit = 1
+        rc, out = self.cli("wifi-restart", DEVICE_UUID)
+        self.assertEqual((rc, out["error"]), (1, "UBUS_ERROR"))
+        self.assertIn("/sbin/wifi", out["message"])
+        self.assertEqual(self.log(),
+                         ["device=Living room action=wifi-restart "
+                          "result=error:UBUS_ERROR"])
+
+    def test_exec_limited_to_sbin_wifi_up(self):
+        from lib import ubus
+        device = config.load_device(DEVICE_UUID, self.config)
+        with ubus.client_for(device, self.rundir) as client:
+            assert_exec_limited(self, client)
+        self.assertEqual(self.ap.wifi_runs, [["up"]])
+        self.assertEqual(self.ap.reloads, 0)
 
     def _calls(self):
         out = []
@@ -224,6 +263,9 @@ class LogLinesTestCase(SystemBase):
         self.assertEqual(self.cli("reboot", DEVICE_UUID)[0], 0)
         self.assertEqual(self.cli("wifi-restart", DEVICE_UUID)[0], 0)
         self.assertEqual(self.cli("check-updates", DEVICE_UUID)[0], 0)
+        # the shipped ACL: "/sbin/wifi up" ran; nothing else may run
+        self.assertEqual(self.ap.wifi_runs, [["up"]])
+        self.assert_shipped_acl_limits_exec(rpcd_password)
 
         lines = self.log()
         actions = set()
@@ -245,6 +287,21 @@ class LogLinesTestCase(SystemBase):
             self.assertNotIn(secret, blob)
         self.assertEqual(changelog.line("n", "reboot", "", "ok"),
                          "device=n action=reboot result=ok")
+
+
+    def assert_shipped_acl_limits_exec(self, rpcd_password):
+        from lib import ubus
+        self.write_device(rpcd_password, self.certs.a_sha)
+        device = config.load_device(DEVICE_UUID, self.config)
+        reloads = self.ap.reloads
+        with ubus.client_for(device, self.rundir) as client:
+            assert_exec_limited(self, client)
+            with self.assertRaises(OpenWrtError) as ctx:
+                client.call("network.wireless", "down", {})
+            self.assertEqual(ctx.exception.code, "ACL_DENIED")
+        self.assertEqual(self.ap.reloads, reloads)
+        # the CLI's run, then assert_exec_limited's allowed one
+        self.assertEqual(self.ap.wifi_runs, [["up"], ["up"]])
 
 
 class SyslogWiringTestCase(unittest.TestCase):

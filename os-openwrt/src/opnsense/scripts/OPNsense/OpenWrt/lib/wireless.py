@@ -1,6 +1,7 @@
 """Radios and networks: read with allowed values, validate, write (SPEC 7.1, 7.2).
 
 get-wireless joins the `wireless` UCI config, `network.wireless status`
+(or its luci-rpc stand-in, ubus.wireless_status)
 (radio section -> its first interface) and the radio's `iwinfo` lists
 (freqlist, info.htmodes, txpowerlist, countrylist). A radio without an
 interface up has no iwinfo device: it shows its UCI values with empty
@@ -31,7 +32,7 @@ import re
 
 from . import apply
 from .errors import ACL_DENIED, INVALID, UBUS_ERROR, OpenWrtError
-from .ubus import client_for
+from .ubus import client_for, wireless_status
 
 ENCRYPTIONS = ["psk2", "psk-mixed", "sae", "sae-mixed", "owe", "none"]
 KEYED = ("psk", "psk2", "psk-mixed", "sae", "sae-mixed")
@@ -92,7 +93,7 @@ def _read(client):
                    key=lambda s: s.get(".index", 0))
     devices = [s for s in items if s.get(".type") == "wifi-device"]
     ifaces = [s for s in items if s.get(".type") == "wifi-iface"]
-    live = _optional(client, "network.wireless", "status")
+    live = wireless_status(client)
     return ({s.get(".name"): s for s in items}, devices, ifaces,
             live if isinstance(live, dict) else {})
 

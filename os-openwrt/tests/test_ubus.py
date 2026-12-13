@@ -1,5 +1,6 @@
 """lib/ubus.py and lib/config.py against the fake AP."""
 
+import copy
 import os
 import shutil
 import stat
@@ -221,6 +222,56 @@ class UbusTestCase(unittest.TestCase):
     def test_probe_closed_port_unreachable(self):
         self.assertCode(errors.UNREACHABLE, ubus.probe_cert, "127.0.0.1",
                         support.closed_port())
+
+
+class WirelessStatusTestCase(UbusTestCase):
+    """ubus.wireless_status: network.wireless status, else luci-rpc."""
+
+    def calls(self, obj, method):
+        return len(self.ap.calls(obj, method))
+
+    def test_25_12_rejects_the_session_argument(self):
+        exc = self.assertCode(errors.UBUS_ERROR, self.client().call,
+                              "network.wireless", "status")
+        self.assertEqual(exc.ubus_status, 2)
+
+    def test_25_12_falls_back_to_luci_rpc(self):
+        data = ubus.wireless_status(self.client())
+        self.assertEqual(sorted(data), ["radio0", "radio1"])
+        radio = data["radio1"]
+        self.assertTrue(radio["up"])
+        self.assertEqual([i["ifname"] for i in radio["interfaces"]],
+                         ["phy1-ap0"])
+        self.assertIn("iwinfo", radio)          # luci-rpc's extra data
+        self.assertEqual(self.calls("network.wireless", "status"), 1)
+        self.assertEqual(self.calls("luci-rpc", "getWirelessDevices"), 1)
+
+    def test_legacy_netifd_answers_directly(self):
+        self.ap.netifd = "legacy"
+        data = ubus.wireless_status(self.client())
+        self.assertTrue(data["radio0"]["up"])
+        self.assertNotIn("iwinfo", data["radio0"])
+        self.assertEqual(self.calls("luci-rpc", "getWirelessDevices"), 0)
+
+    def test_acl_without_luci_rpc_gives_none(self):
+        acl = copy.deepcopy(fake_ap.OPNSENSE_ACL)
+        del acl["ubus"]["luci-rpc"]             # an ACL older than v3
+        self.ap.users["opnsense"]["acl"] = acl
+        self.assertIsNone(ubus.wireless_status(self.client()))
+
+    def test_both_denied_gives_none(self):
+        acl = copy.deepcopy(fake_ap.OPNSENSE_ACL)
+        del acl["ubus"]["luci-rpc"]
+        del acl["ubus"]["network.wireless"]
+        self.ap.users["opnsense"]["acl"] = acl
+        self.assertIsNone(ubus.wireless_status(self.client()))
+        self.ap.netifd = "legacy"
+        self.assertIsNone(ubus.wireless_status(self.client()))
+        self.assertEqual(self.calls("luci-rpc", "getWirelessDevices"), 0)
+
+    def test_unreachable_is_raised(self):
+        c = self.client(port=support.closed_port())
+        self.assertCode(errors.UNREACHABLE, ubus.wireless_status, c)
 
 
 class ConfigTestCase(unittest.TestCase):

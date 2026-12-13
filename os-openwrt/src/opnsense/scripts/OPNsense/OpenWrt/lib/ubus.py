@@ -57,6 +57,7 @@ UBUS_STATUS = {
     13: "SYSTEM_ERROR",
 }
 UBUS_STATUS_OK = 0
+UBUS_STATUS_INVALID_ARGUMENT = 2
 UBUS_STATUS_PERMISSION_DENIED = 6
 
 # JSON-RPC error codes from uhttpd ubus.c (json_errors[])
@@ -313,6 +314,35 @@ class UbusClient:
             err.ubus_status = status  # e.g. 4 NOT_FOUND for a missing file
             raise err
         return payload
+
+
+def wireless_status(client):
+    """Per-radio wireless state, as `network.wireless status` answers it.
+
+    On OpenWrt 25.12 netifd's `network.wireless` is a ucode object that
+    rejects arguments it does not declare, and uhttpd adds
+    `ubus_rpc_session` to every call over HTTPS, so the call fails with
+    status 2 (INVALID_ARGUMENT). `luci-rpc getWirelessDevices` gives the
+    same per-radio shape (plus iwinfo data) and accepts the extra argument;
+    it is asked only then, so an older netifd keeps its one call.
+
+    Returns the dict, or None when the calls are refused (ACL_DENIED,
+    UBUS_ERROR). Other errors (UNREACHABLE, AUTH_FAILED, ...) propagate.
+    The answer holds the Wi-Fi key of every interface: callers copy fields
+    by name and never pass it on.
+    """
+    try:
+        try:
+            return client.call("network.wireless", "status")
+        except OpenWrtError as exc:
+            if exc.code != UBUS_ERROR or getattr(exc, "ubus_status", None) \
+                    != UBUS_STATUS_INVALID_ARGUMENT:
+                raise
+        return client.call("luci-rpc", "getWirelessDevices")
+    except OpenWrtError as exc:
+        if exc.code in (ACL_DENIED, UBUS_ERROR):
+            return None
+        raise
 
 
 def client_for(device, rundir):

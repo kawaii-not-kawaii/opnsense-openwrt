@@ -215,7 +215,7 @@ class DeviceController extends ApiControllerBase
     }
 
     /**
-     * POST: restart Wi-Fi (network.wireless down, then up).
+     * POST: restart Wi-Fi ("/sbin/wifi up" on the AP via rpcd file exec).
      * @param string $uuid device id
      */
     public function wifiRestartAction($uuid = null)
