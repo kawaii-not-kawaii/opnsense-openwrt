@@ -1,8 +1,9 @@
 <menu>
     <Services>
         <OpenWrt VisibleName="OpenWrt" cssClass="fa fa-wifi fa-fw">
-            <Devices order="10" VisibleName="Access points" url="/ui/openwrt/devices"/>
-            <Device url="/ui/openwrt/device/*" visibility="hidden"/>
+            <Devices order="10" VisibleName="Access points" url="/ui/openwrt/devices">
+                <Device url="/ui/openwrt/device/*" visibility="hidden"/>
+            </Devices>
             <Log order="100" VisibleName="Log File" url="/ui/diagnostics/log/core/openwrt"/>
         </OpenWrt>
     </Services>
