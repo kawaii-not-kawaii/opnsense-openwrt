@@ -160,11 +160,14 @@ export default class OpenWrt extends BaseTableWidget {
         const upd = this.updateInfo(d.update);
         const link = $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(d.uuid))
             .text(d.name || '');
-        const clients = (d.clients === null || d.clients === undefined) ? '-' : d.clients;
+        /* a count opens the access point page on its Clients tab */
+        const clients = (typeof d.clients === 'number')
+            ? $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(d.uuid) + '#clients').text(d.clients)
+            : this.el('span', '-');
         return [
             this.html(link),
             this.html(this.el('span', status[0], 'label ' + status[1])),
-            this.html(this.el('span', clients)),
+            this.html(clients),
             this.html(this.el('span', upd[0], upd[1], upd[2]))
         ];
     }

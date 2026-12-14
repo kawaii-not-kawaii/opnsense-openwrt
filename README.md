@@ -9,7 +9,7 @@ The access point stays the source of truth. The plugin reads the live settings f
 - **Radios**: enable or disable, channel, channel width, transmit power, country. Choices come from the AP itself.
 - **Networks (SSIDs)**: name, password, encryption, enabled, hidden. Wi-Fi passwords are hidden behind a "show" button and are only sent when you type a new one.
 - **System actions**: hostname, restart Wi-Fi, reboot.
-- **Connected clients**: MAC, name and IP addresses (looked up on the router from DHCP leases and the neighbour tables), network, band, signal, link speed, connected time, bytes transferred and live usage. Usage is computed while the Clients tab is open (refresh every 5 seconds). Nothing is polled when the tab is closed, and there is no history.
+- **Connected clients**: MAC, name and IP addresses (looked up on the router from DHCP leases and the neighbour tables), network, band, signal, link speed, connected time, bytes transferred and live usage. Shown per access point on its Clients tab, and for all access points together on **Services › OpenWrt › Clients**. Usage is computed while either is open (refresh every 5 seconds). Nothing is polled when they are closed, and there is no history.
 - **Firmware and package update checks**: once a day, and on demand. It tells you whether a newer OpenWrt release exists, whether the AP runs the standard image or a custom build (extra packages installed), and which installed packages have newer versions in the AP's feeds.
 - **Dashboard widget**: one row per AP with status, client count and update state.
 - **Change log**: one syslog line per change, reboot, setup and update check (**Services > OpenWrt > Log File**). Wi-Fi passwords are logged only as "changed".
@@ -82,7 +82,7 @@ The plugin first probes the certificate and host key again; if either differs fr
 
 It then logs in over HTTPS as `opnsense` to prove it works and saves the login and both fingerprints in the access point record. **The root password is used once, over SSH, and is never stored or logged.** Running setup again is safe: it replaces the password and the ACL and keeps one login.
 
-The Access points list then shows status (Online, Offline, Certificate changed, Login rejected, Permissions out of date), model, firmware, client count and update state. Click the name to open the access point page: **Overview**, **Radios**, **Networks**, **Clients** and **System** tabs.
+The Access points list then shows status (Online, Offline, Certificate changed, Login rejected, Permissions out of date), model, firmware, client count and update state. Click a row to open the access point page: **Overview**, **Radios**, **Networks**, **Clients** and **System** tabs; click the client count to go straight to its Clients tab.
 
 ### What the plugin's AP login can and cannot do
 
