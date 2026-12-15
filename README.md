@@ -29,7 +29,16 @@ Network interfaces, VLANs, firewall and package management (all easy ways to loc
 
 ## Install
 
-Build the package on the OPNsense box (it needs `pkg` and the Python urllib3 package; run as root, for example over SSH, then `sh`):
+Install the prebuilt package from the [latest release](https://github.com/kawaii-not-kawaii/opnsense-openwrt/releases/latest) (as root on the OPNsense box, for example over SSH; built for OPNsense 26.7 on amd64):
+
+```sh
+pkg install py313-urllib3
+pkg add https://github.com/kawaii-not-kawaii/opnsense-openwrt/releases/download/v1.0/os-openwrt-1.0.pkg
+```
+
+To upgrade from an older version, use `pkg add -f` with the new package's address.
+
+Or build the package there yourself (type `sh` first):
 
 ```sh
 pkg install py313-urllib3
@@ -42,7 +51,7 @@ pkg add os-openwrt/dist/os-openwrt-*.pkg
 
 (`py313-urllib3` matches Python 3.13 on OPNsense 26.7. The build script resolves the exact name and warns if the dependency is missing. With git you can clone the repository instead of downloading the archive.)
 
-The install restarts configd and the log service, so **Services > OpenWrt** appears without a reboot. A release also carries a prebuilt `.pkg` that you can `pkg add` directly.
+The install restarts configd and the log service, so **Services > OpenWrt** appears without a reboot.
 
 To uninstall:
 
@@ -140,7 +149,19 @@ The Access points page and the access point page show the code or a short messag
 
 ## Screenshots
 
-Screenshots of Access points, Clients and a rollback message will be added.
+All names and addresses are made up.
+
+Access points:
+
+![Access points list with status, clients and updates](docs/screenshots/access-points.png)
+
+Clients of every access point:
+
+![Clients page with live usage](docs/screenshots/clients.png)
+
+A change that cut the access point off was rolled back:
+
+![Network form with a rollback message](docs/screenshots/rollback.png)
 
 ## Development
 

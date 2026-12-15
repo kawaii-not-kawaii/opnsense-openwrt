@@ -767,8 +767,8 @@ $(document).ready(function () {
                 $tb.append($('<tr>').append($('<td>').text(val(u.name)), $('<td>').text(val(u.installed)),
                                             $('<td>').text(val(u.available))));
             });
-            // collapsed: the list is often long
-            $box.append($('<details>').append($('<summary style="cursor: pointer;">').append($pkHead.css('display', 'inline-block')),
+            // collapsed: the list is often long (list-item: the theme's reset hides the arrow)
+            $box.append($('<details>').append($('<summary style="cursor: pointer; display: list-item;">').append($pkHead.css('display', 'inline-block')),
                 $('<div class="table-responsive">').append($('<table class="table table-condensed table-striped">').append(
                 $('<thead>').append($('<tr>').append($('<th>').text(upT.package), $('<th>').text(upT.installed),
                                                      $('<th>').text(upT.available))), $tb))));
