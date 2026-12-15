@@ -38,8 +38,13 @@ POSSIBILITY OF SUCH DAMAGE.
     #owc_table th { cursor: pointer; white-space: nowrap; }
     #owc_table .owc-ap { display: none; }
     #owc_table.owc-show-ap .owc-ap { display: table-cell; }
+    #owc_table .owc-more { display: none; }
+    #owc_table.owc-show-more .owc-more { display: table-cell; }
 </style>
 <div id="owc_error" class="alert alert-danger" style="display:none"></div>
+<div class="checkbox" style="margin-top: 0;">
+    <label><input type="checkbox" id="owc_more"> {{ lang._('Show all columns') }}</label>
+</div>
 <div class="table-responsive owc-scroll">
     <table class="table table-condensed table-striped" id="owc_table">
         <thead><tr>
@@ -47,18 +52,18 @@ POSSIBILITY OF SUCH DAMAGE.
             <th data-key="ap" class="owc-ap">{{ lang._('Access point') }}</th>
             <th data-key="mac">{{ lang._('MAC') }}</th>
             <th data-key="ipv4">{{ lang._('IPv4') }}</th>
-            <th data-key="ipv6">{{ lang._('IPv6') }}</th>
+            <th data-key="ipv6" class="owc-more">{{ lang._('IPv6') }}</th>
             <th data-key="ssid">{{ lang._('Network') }}</th>
             <th data-key="band">{{ lang._('Band') }}</th>
             <th data-key="signal">{{ lang._('Signal') }}</th>
             <th data-key="rate_down_mbps">{{ lang._('Link down') }}</th>
             <th data-key="rate_up_mbps">{{ lang._('Link up') }}</th>
-            <th data-key="standard">{{ lang._('Standard') }}</th>
+            <th data-key="standard" class="owc-more">{{ lang._('Standard') }}</th>
             <th data-key="connected_s">{{ lang._('Connected') }}</th>
             <th data-key="use_down">{{ lang._('Usage down') }}</th>
             <th data-key="use_up">{{ lang._('Usage up') }}</th>
-            <th data-key="bytes_down">{{ lang._('Total down') }}</th>
-            <th data-key="bytes_up">{{ lang._('Total up') }}</th>
+            <th data-key="bytes_down" class="owc-more">{{ lang._('Total down') }}</th>
+            <th data-key="bytes_up" class="owc-more">{{ lang._('Total up') }}</th>
         </tr></thead>
         <tbody></tbody>
     </table>
@@ -155,19 +160,20 @@ window.openwrtClients = function (opts) {
         var body = $('#owc_table tbody').empty();
         var rate = function (v) { return typeof v === 'number' ? v + nb + 'Mbit/s' : dash; };
         $.each(rows, function (i, c) {
-            var tr = $('<tr>'), td = function (text) { tr.append($('<td>').text(text)); };
+            var tr = $('<tr>'), td = function (text) { tr.append($('<td>').text(text)); },
+                more = function (text) { tr.append($('<td class="owc-more">').text(text)); };
             td(val(c.hostname));
             tr.append($('<td class="owc-ap">').append($('<a>')
                 .attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(c.ap_uuid) + '#clients')
                 .text(val(c.ap))));
-            td(c.mac); td(val(c.ipv4)); td((c.ipv6 || []).join(', ') || dash);
+            td(c.mac); td(val(c.ipv4)); more((c.ipv6 || []).join(', ') || dash);
             td(val(c.ssid)); td(band(c.band));
             td(typeof c.signal === 'number' ? c.signal + nb + 'dBm' : dash);
             td(rate(c.rate_down_mbps)); td(rate(c.rate_up_mbps));
-            td(val(c.standard) + (typeof c.width_mhz === 'number' ? ' / ' + c.width_mhz + nb + 'MHz' : ''));
+            more(val(c.standard) + (typeof c.width_mhz === 'number' ? ' / ' + c.width_mhz + nb + 'MHz' : ''));
             td(humanDuration(c.connected_s));
             td(humanRate(c.use_down)); td(humanRate(c.use_up));
-            td(humanSize(c.bytes_down)); td(humanSize(c.bytes_up));
+            more(humanSize(c.bytes_down)); more(humanSize(c.bytes_up));
             body.append(tr);
         });
 
@@ -229,6 +235,24 @@ window.openwrtClients = function (opts) {
         states.push({uuid: s.uuid, name: s.name, prev: null, rows: [], error: null, busy: false, answered: false});
     });
     $('#owc_table').toggleClass('owc-show-ap', showAp);
+    // IPv6, standard and totals are hidden until asked for; the browser remembers
+    // the choice (storage can be blocked: then it lasts until the page is left)
+    var MORE_KEY = 'openwrt.clients.allColumns';
+    function showMore(on) {
+        $('#owc_more').prop('checked', on);
+        $('#owc_table').toggleClass('owc-show-more', on);
+        if (!on && $('#owc_table th[data-key="' + sort.key + '"]').hasClass('owc-more')) {
+            sort = {key: 'hostname', dir: 1};    // never sort by a hidden column
+            render();
+        }
+    }
+    var stored = null;
+    try { stored = window.localStorage.getItem(MORE_KEY); } catch (e) { /* blocked */ }
+    showMore(stored === '1');
+    $('#owc_more').on('change', function () {
+        showMore(this.checked);
+        try { window.localStorage.setItem(MORE_KEY, this.checked ? '1' : '0'); } catch (e) { /* blocked */ }
+    });
     $('#owc_table th').off('click.owc').on('click.owc', function () {
         var key = $(this).data('key');
         sort = {key: key, dir: sort.key === key ? -sort.dir : 1};

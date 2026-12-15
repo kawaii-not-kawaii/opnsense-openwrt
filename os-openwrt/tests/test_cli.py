@@ -78,7 +78,7 @@ class CliTestCase(unittest.TestCase):
         return out
 
     def test_version(self):
-        self.assertEqual(self.run_cli("version"), (0, {"version": "0.1.0"}))
+        self.assertEqual(self.run_cli("version"), (0, {"version": "1.0"}))
 
     def test_board(self):
         rc, out = self.run_cli("board", DEVICE_UUID)

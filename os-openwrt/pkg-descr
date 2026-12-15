@@ -6,6 +6,8 @@ HTTPS (ubus JSON-RPC) with a pinned certificate and a restricted account.
 Plugin Changelog
 ================
 
-0.1
+1.0
 
-* Plugin skeleton: device list, placeholder device page
+* First release: access point list with guided setup, live status, radio and
+  network settings applied with automatic rollback, connected clients, update
+  checks, dashboard widget and change log
