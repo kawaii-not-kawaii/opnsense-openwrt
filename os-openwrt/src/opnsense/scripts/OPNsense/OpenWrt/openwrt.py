@@ -5,7 +5,7 @@ Every subcommand prints exactly one JSON document on stdout. Failures print
 {"error": CODE, "message": text} and exit with status 1.
 
 Subcommands:
-  version                  {"version": "0.1.0"}
+  version                  {"version": "1.0"}
   probe-cert <host> <port> leaf certificate: sha256, subject, not_after
   board <uuid>             log in to the device and return "system board"
   status <uuid>            board, system, radios and networks for the Overview tab

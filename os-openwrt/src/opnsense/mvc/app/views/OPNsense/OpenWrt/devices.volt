@@ -167,7 +167,10 @@ POSSIBILITY OF SUCH DAMAGE.
 
         function updateCell(u) {
             const i = updateInfo(u);
-            const $c = $('<span>').append($('<span>').addClass(i.cls).text(i.text));
+            /* the theme's warning colour is hard to read as text: it only colours an icon */
+            const $c = $('<span>').append(i.cls === 'text-warning'
+                ? $('<span>').append('<i class="fa fa-arrow-circle-up text-warning" aria-hidden="true"></i> ', document.createTextNode(i.text))
+                : $('<span>').addClass(i.cls).text(i.text));
             if (i.second) {
                 $c.append('<br>').append($('<small class="text-muted">').text(i.second));
             }

@@ -188,6 +188,10 @@ $(document).ready(function () {
     function val(v) {
         return (v === null || v === undefined || v === '') ? dash : String(v);
     }
+    // warning icon with the text in the normal text colour, readable in every theme
+    function warnText(icon, text) {
+        return $('<span>').append($('<i class="fa text-warning" aria-hidden="true">').addClass(icon), $('<span>').text(' ' + text));
+    }
     function yesNo(v) {
         return v ? {{ lang._('yes')|json_encode }} : {{ lang._('no')|json_encode }};
     }
@@ -438,7 +442,13 @@ $(document).ready(function () {
     }
     function wlState(form, text, cls) {
         form.find('.wl-state').removeClass('text-success text-danger text-muted text-warning')
-            .addClass(cls || '').text(text);
+            .text('');
+        // the theme's warning colour is hard to read as text: it only colours an icon
+        if (cls === 'text-warning') {
+            form.find('.wl-state').append(warnText('fa-exclamation-triangle', text));
+        } else {
+            form.find('.wl-state').addClass(cls || '').text(text);
+        }
     }
     $(document).on('submit', 'form.wl-form', function (e) {
         e.preventDefault();
@@ -720,7 +730,8 @@ $(document).ready(function () {
             upRow($dl, upT.latestStable, $('<span>').text(val(rel.latest_stable)));
             var st = {update: [upT.updateAvail, 'text-warning'], 'new-series': [upT.newSeries, 'text-info'],
                       current: [upT.upToDate, 'text-success']}[rel.status] || [upT.unknown, 'text-muted'];
-            upRow($dl, upT.status, $('<span>').addClass(st[1]).text(st[0]));
+            upRow($dl, upT.status, st[1] === 'text-warning' ? warnText('fa-arrow-circle-up', st[0])
+                                                            : $('<span>').addClass(st[1]).text(st[0]));
         }
         var $img;
         if (img.status === 'error') {
@@ -742,7 +753,8 @@ $(document).ready(function () {
         $box.append($dl);
 
         var list = pk.updates || [];
-        $box.append($('<h4>').text(upT.pkgUpdates + (list.length ? ' (' + list.length + ')' : '')));
+        var $pkHead = $('<h4>').text(upT.pkgUpdates + (list.length ? ' (' + list.length + ')' : ''));
+        if (pk.status === 'error' || !list.length) { $box.append($pkHead); }
         if (pk.status === 'error') {
             $box.append($('<p>').append(upSectionError(pk)));
             return;
@@ -755,12 +767,14 @@ $(document).ready(function () {
                 $tb.append($('<tr>').append($('<td>').text(val(u.name)), $('<td>').text(val(u.installed)),
                                             $('<td>').text(val(u.available))));
             });
-            $box.append($('<div class="table-responsive">').append($('<table class="table table-condensed table-striped">').append(
+            // collapsed: the list is often long (list-item: the theme's reset hides the arrow)
+            $box.append($('<details>').append($('<summary style="cursor: pointer; display: list-item;">').append($pkHead.css('display', 'inline-block')),
+                $('<div class="table-responsive">').append($('<table class="table table-condensed table-striped">').append(
                 $('<thead>').append($('<tr>').append($('<th>').text(upT.package), $('<th>').text(upT.installed),
-                                                     $('<th>').text(upT.available))), $tb)));
+                                                     $('<th>').text(upT.available))), $tb))));
         }
         if ((pk.feeds_failed || []).length) {
-            $box.append($('<p class="text-warning">').text(upT.feedsFailed + ': ' + pk.feeds_failed.join(', ')));
+            $box.append($('<p>').append(warnText('fa-exclamation-triangle', upT.feedsFailed + ': ' + pk.feeds_failed.join(', '))));
         }
     }
     function upLoad() {

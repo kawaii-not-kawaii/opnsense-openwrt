@@ -158,6 +158,12 @@ export default class OpenWrt extends BaseTableWidget {
     buildRow(d) {
         const status = this.statusInfo(d.status);
         const upd = this.updateInfo(d.update);
+        /* the theme's warning colour is hard to read as text: it only colours an icon */
+        const warn = upd[1] === 'text-warning';
+        const updCell = this.el('span', (warn ? ' ' : '') + upd[0], warn ? '' : upd[1], upd[2]);
+        if (warn) {
+            updCell.prepend($('<i class="fa fa-arrow-circle-up text-warning" aria-hidden="true">'));
+        }
         const link = $('<a>').attr('href', '/ui/openwrt/device/index/' + encodeURIComponent(d.uuid))
             .text(d.name || '');
         /* a count opens the access point page on its Clients tab */
@@ -168,7 +174,7 @@ export default class OpenWrt extends BaseTableWidget {
             this.html(link),
             this.html(this.el('span', status[0], 'label ' + status[1])),
             this.html(clients),
-            this.html(this.el('span', upd[0], upd[1], upd[2]))
+            this.html(updCell)
         ];
     }
 
